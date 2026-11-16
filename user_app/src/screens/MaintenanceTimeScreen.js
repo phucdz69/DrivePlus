@@ -1,0 +1,252 @@
+import React, { useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+  Modal,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
+import { useNavigation, useRoute } from '@react-navigation/native';
+import NavigationName from '../constants/NavigationName';
+import { useAuth } from '../context/AuthContext';
+import { styles } from './MaintenanceTimeScreen.styles';
+
+const formatDate = (value) => {
+  const today = new Date();
+  if (
+    value.getDate() === today.getDate() &&
+    value.getMonth() === today.getMonth() &&
+    value.getFullYear() === today.getFullYear()
+  ) {
+    return 'Hôm nay';
+  }
+  return `${value.getDate()}/${value.getMonth() + 1}/${value.getFullYear()}`;
+};
+
+const formatTime = (value) =>
+  `${value.getHours().toString().padStart(2, '0')}:${value
+    .getMinutes()
+    .toString()
+    .padStart(2, '0')}`;
+
+export default function MaintenanceTimeScreen() {
+  const navigation = useNavigation();
+  const { params = {} } = useRoute();
+  const { profile } = useAuth();
+  const [fullName, setFullName] = useState(profile?.full_name ?? '');
+  const [phone, setPhone] = useState(profile?.phone ?? '');
+  const [pickupAddress, setPickupAddress] = useState(params.pickupAddress ?? '');
+  const [scheduledAt, setScheduledAt] = useState(new Date());
+  const [pickerDate, setPickerDate] = useState(new Date());
+  const [pickerMode, setPickerMode] = useState('date');
+  const [showPicker, setShowPicker] = useState(false);
+
+  const openPicker = (mode) => {
+    setPickerMode(mode);
+    setPickerDate(scheduledAt);
+    setShowPicker(true);
+  };
+
+  const handlePickerChange = (event, selectedDate) => {
+    if (Platform.OS === 'android') {
+      setShowPicker(false);
+      if (selectedDate) setScheduledAt(selectedDate);
+      return;
+    }
+    if (selectedDate) setPickerDate(selectedDate);
+  };
+
+  const confirmPicker = () => {
+    setScheduledAt(pickerDate);
+    setShowPicker(false);
+  };
+
+  const handleContinue = () => {
+    if (!params.centerId || !params.vehicleName) {
+      Alert.alert('Thiếu thông tin', 'Vui lòng quay lại chọn xe và cơ sở bảo dưỡng.');
+      return;
+    }
+    if (!fullName.trim()) {
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập họ và tên người liên hệ.');
+      return;
+    }
+    if (!/^0\d{9}$/.test(phone.trim())) {
+      Alert.alert('Số điện thoại không hợp lệ', 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.');
+      return;
+    }
+    if (!pickupAddress.trim()) {
+      Alert.alert('Thiếu địa chỉ', 'Vui lòng nhập địa chỉ để DrivePlus nhận xe.');
+      return;
+    }
+    if (scheduledAt.getTime() < Date.now() - 5 * 60 * 1000) {
+      Alert.alert('Thời gian không hợp lệ', 'Thời gian nhận xe không được ở quá khứ.');
+      return;
+    }
+
+    navigation.navigate(NavigationName.MaintenanceConfirm, {
+      ...params,
+      fullName: fullName.trim(),
+      phone: phone.trim(),
+      pickupAddress: pickupAddress.trim(),
+      pickupLatitude:
+        pickupAddress.trim() === (params.pickupAddress ?? '').trim()
+          ? params.pickupLatitude
+          : null,
+      pickupLongitude:
+        pickupAddress.trim() === (params.pickupAddress ?? '').trim()
+          ? params.pickupLongitude
+          : null,
+      scheduledAt: scheduledAt.toISOString(),
+    });
+  };
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
+          <Ionicons name="arrow-back" size={24} color="#1E293B" />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Thông tin nhận xe</Text>
+        <View style={styles.backButton} />
+      </View>
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Cơ sở đã chọn</Text>
+            <Text style={styles.centerName}>{params.centerName || 'Chưa chọn cơ sở'}</Text>
+            <Text style={styles.centerAddress}>{params.centerAddress || ''}</Text>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>
+              {params.serviceType === 'inspection' ? 'Xe cần đăng kiểm' : 'Xe cần bảo dưỡng'}
+            </Text>
+            <Text style={styles.vehicleText}>
+              {[params.vehicleMake, params.vehicleName, params.registrationYear]
+                .filter(Boolean)
+                .join(' ')}
+            </Text>
+            <Text style={styles.vehicleText}>
+              {params.vehicleType} • {params.licensePlate}
+            </Text>
+            <Text style={styles.requestText}>{params.serviceRequest}</Text>
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Người liên hệ</Text>
+            <Text style={styles.label}>Họ và tên</Text>
+            <TextInput
+              style={styles.input}
+              value={fullName}
+              onChangeText={setFullName}
+              placeholder="Nhập họ và tên"
+              placeholderTextColor="#94A3B8"
+            />
+            <Text style={styles.label}>Số điện thoại</Text>
+            <TextInput
+              style={styles.input}
+              value={phone}
+              onChangeText={setPhone}
+              placeholder="Nhập số điện thoại"
+              placeholderTextColor="#94A3B8"
+              keyboardType="phone-pad"
+            />
+          </View>
+
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Địa chỉ và thời gian nhận xe</Text>
+            <Text style={styles.label}>Địa chỉ nhận xe</Text>
+            <TextInput
+              style={[styles.input, styles.addressInput]}
+              value={pickupAddress}
+              onChangeText={setPickupAddress}
+              placeholder="Nhập địa chỉ DrivePlus đến nhận xe"
+              placeholderTextColor="#94A3B8"
+              multiline
+            />
+            <Text style={styles.addressHint}>
+              Khoảng cách cơ sở dựa trên GPS hiện tại. Nếu sửa địa chỉ nhận xe, tọa độ GPS ban
+              đầu sẽ không được lưu cùng địa chỉ mới.
+            </Text>
+            <Text style={styles.label}>Thời gian mong muốn</Text>
+            <View style={styles.dateTimeRow}>
+              <TouchableOpacity style={styles.dateTimeButton} onPress={() => openPicker('date')}>
+                <Ionicons name="calendar-outline" size={18} color="#1D4ED8" />
+                <Text style={styles.dateTimeText}>{formatDate(scheduledAt)}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.dateTimeButton} onPress={() => openPicker('time')}>
+                <Ionicons name="time-outline" size={18} color="#1D4ED8" />
+                <Text style={styles.dateTimeText}>{formatTime(scheduledAt)}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          <View style={styles.notice}>
+            <Ionicons name="information-circle-outline" size={20} color="#1D4ED8" />
+            <Text style={styles.noticeText}>
+              Phí nhận xe và giao trả chưa được tính ở bước này. DrivePlus sẽ xác nhận phí với
+              bạn trước khi điều phối.
+            </Text>
+          </View>
+
+          <TouchableOpacity style={styles.continueButton} onPress={handleContinue}>
+            <Text style={styles.continueText}>Xem lại yêu cầu</Text>
+            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
+          </TouchableOpacity>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      <Modal
+        visible={showPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowPicker(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => setShowPicker(false)}
+          />
+          <View style={styles.modalContent}>
+            <View style={styles.modalHeader}>
+              <TouchableOpacity onPress={() => setShowPicker(false)}>
+                <Text style={styles.modalAction}>Hủy</Text>
+              </TouchableOpacity>
+              <Text style={styles.modalTitle}>
+                {pickerMode === 'date' ? 'Chọn ngày nhận xe' : 'Chọn giờ nhận xe'}
+              </Text>
+              <TouchableOpacity onPress={confirmPicker}>
+                <Text style={styles.modalAction}>Xong</Text>
+              </TouchableOpacity>
+            </View>
+            <DateTimePicker
+              value={pickerDate}
+              mode={pickerMode}
+              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+              onChange={handlePickerChange}
+              locale="vi-VN"
+              textColor="#000000"
+              themeVariant="light"
+            />
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}

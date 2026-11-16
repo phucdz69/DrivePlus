@@ -1,0 +1,50 @@
+import { StyleSheet } from 'react-native';
+import { colors, radius, screenPadding, typography } from '../theme';
+
+export const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.white },
+  // Sheet đè lên bản đồ 20px, giống BookingCarScreen của user_app.
+  sheet: {
+    flex: 1,
+    marginTop: -20,
+    backgroundColor: colors.slate50,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+  },
+  sheetContent: { padding: screenPadding, paddingBottom: 24 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  service: { ...typography.section, color: colors.slate900 },
+  stage: { ...typography.caption, fontWeight: '700', color: colors.warning },
+  routeChip: { ...typography.caption, color: colors.slate500, marginBottom: 12 },
+  card: { marginBottom: 12 },
+  label: { ...typography.micro, color: colors.slate500 },
+  value: { ...typography.body, fontWeight: '700', color: colors.slate800, marginTop: 4 },
+  address: { ...typography.body, color: colors.slate600, marginTop: 2 },
+  hint: { ...typography.caption, color: colors.slate500, marginTop: 8, lineHeight: 17 },
+  contactRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
+  contactButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    backgroundColor: colors.blue50,
+  },
+  contactText: { ...typography.body, fontWeight: '600', color: colors.blue600 },
+  cancelLink: { alignSelf: 'center', padding: 12 },
+  cancelText: { ...typography.body, fontWeight: '600', color: colors.danger },
+  overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay },
+  summarySheet: {
+    alignItems: 'center',
+    backgroundColor: colors.white,
+    borderTopLeftRadius: radius.xl,
+    borderTopRightRadius: radius.xl,
+    padding: 24,
+    paddingBottom: 32,
+  },
+  summaryTitle: { ...typography.section, color: colors.slate900, marginTop: 8 },
+  summaryText: { ...typography.body, color: colors.slate500, textAlign: 'center', marginTop: 6 },
+  summaryButton: { alignSelf: 'stretch', marginTop: 20 },
+});

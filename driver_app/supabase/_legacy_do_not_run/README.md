@@ -1,0 +1,1 @@
+Các file SQL ở đây được viết cho schema cũ của driver_app (drivers.user_id, fare_amount, status driver_en_route...). Không khớp với DB của user_app nên KHÔNG chạy. Xem ../proposals/ để biết SQL đề xuất mới.

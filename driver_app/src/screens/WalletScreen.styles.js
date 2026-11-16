@@ -1,0 +1,50 @@
+import { StyleSheet } from 'react-native';
+import { colors, radius, screenPadding, typography } from '../theme';
+
+export const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.slate50 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.slate50 },
+  content: { padding: screenPadding, paddingBottom: 32 },
+  pageTitle: { ...typography.title, color: colors.gray800, marginBottom: 16 },
+  // Thẻ số dư giống WalletScreen của user_app.
+  balanceCard: { backgroundColor: colors.blue600, borderRadius: radius.lg, padding: 20, marginBottom: 12 },
+  balanceLabel: { ...typography.caption, color: colors.blue200 },
+  balanceValue: { fontSize: 30, fontWeight: 'bold', color: colors.white, marginTop: 4 },
+  balanceSub: { ...typography.caption, color: colors.blue200, marginTop: 6 },
+  chartCard: {
+    backgroundColor: colors.white,
+    borderRadius: radius.lg,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.gray200,
+    marginBottom: 12,
+  },
+  sectionTitle: { ...typography.cardTitle, color: colors.slate900, marginBottom: 10 },
+  chartRow: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 110 },
+  chartCol: { flex: 1, alignItems: 'center' },
+  barTrack: { height: 88, width: 18, justifyContent: 'flex-end', borderRadius: 6, backgroundColor: colors.slate100 },
+  bar: { width: 18, borderRadius: 6, backgroundColor: colors.velocityBlue },
+  chartLabel: { ...typography.caption, color: colors.slate500, marginTop: 6 },
+  tripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.white,
+    borderRadius: radius.md,
+    padding: 12,
+    marginBottom: 8,
+  },
+  tripIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.blue50,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  tripCopy: { flex: 1 },
+  tripTitle: { ...typography.body, fontWeight: '600', color: colors.slate800 },
+  tripTime: { ...typography.caption, color: colors.slate500, marginTop: 2 },
+  tripAmount: { ...typography.body, fontWeight: '700', color: colors.success },
+  empty: { ...typography.body, color: colors.slate500, textAlign: 'center', marginTop: 24 },
+});
