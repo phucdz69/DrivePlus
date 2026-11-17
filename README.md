@@ -209,23 +209,6 @@ npm run dev
 * **Mật khẩu:** `123456` *(hoặc đăng nhập bằng số điện thoại OTP)*
 * *Ghi chú:* Khi đăng ký tài xế mới, tài khoản sẽ ở mục **"Chờ duyệt"** trên Admin Portal (`http://localhost:8084/drivers`). Admin bấm **"Phê duyệt"** thì tài xế mới có thể bật trực tuyến nhận cuốc.
 
-### 3. Cấu hình Biến môi trường (`.env`)
-Tất cả phân hệ đều sử dụng chung dự án Supabase Cloud và Goong Maps:
-```env
-# Supabase Configuration
-EXPO_PUBLIC_SUPABASE_URL=https://grarkegmheqgjfZhvqwo.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_UR_iWQpLVUL18jtgM8WokQ_FC9Yx1qs
-
-# Goong Maps API Keys
-EXPO_PUBLIC_GOONG_API_KEY=5fYy30dq2xbo3W08n4VIsCmFtSxGKTmxzTDI8A57
-EXPO_PUBLIC_GOONG_MAPTILES_KEY=X60O16zhLiD4gerquk37kLy3kp3sfwYcfVnViQ3C
-
-# Backend API Configuration
-EXPO_PUBLIC_API_URL=http://localhost:4000
-```
-
----
-
 ## 🗄️ Cấu Trúc Cơ Sở Dữ Liệu & Migrations
 
 Nguồn sự thật duy nhất (Source of Truth) của database nằm tại thư mục:  
