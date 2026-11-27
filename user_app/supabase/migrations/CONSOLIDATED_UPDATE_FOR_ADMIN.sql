@@ -419,8 +419,11 @@ grant execute on function public.admin_force_offer(uuid, uuid, int) to authentic
 
 -- ============================================================================
 -- 7. TỔNG HỢP VIEWS HIỂN THỊ ADMIN (admin_bookings_v & admin_drivers_v)
+-- An toàn: Bật security_invoker = true và chặn người dùng thường qua is_admin()
 -- ============================================================================
-create or replace view public.admin_bookings_v as
+create or replace view public.admin_bookings_v
+with (security_invoker = true)
+as
 select
   b.id,
   b.user_id,
@@ -475,9 +478,12 @@ left join lateral (
    order by created_at desc
    limit 1
 ) o on true
-left join public.profiles po_p on po_p.id = o.driver_id;
+left join public.profiles po_p on po_p.id = o.driver_id
+where public.is_admin();
 
-create or replace view public.admin_drivers_v as
+create or replace view public.admin_drivers_v
+with (security_invoker = true)
+as
 select
   d.id,
   p.full_name,
@@ -523,8 +529,11 @@ select
     )
   ) as is_busy
 from public.drivers d
-join public.profiles p on p.id = d.id;
+join public.profiles p on p.id = d.id
+where public.is_admin();
 
+revoke all on public.admin_bookings_v from anon, public;
+revoke all on public.admin_drivers_v from anon, public;
 grant select on public.admin_bookings_v to authenticated;
 grant select on public.admin_drivers_v to authenticated;
 

@@ -34,6 +34,20 @@ export const styles = StyleSheet.create({
   slotFailed: { borderColor: colors.danger },
   preview: { ...StyleSheet.absoluteFillObject },
   slotOverlay: { alignItems: 'center', justifyContent: 'center' },
+  slotOverlayUploading: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(15,23,42,0.45)',
+  },
+  slotOverlayFailed: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(220,38,38,0.72)',
+    paddingHorizontal: 8,
+  },
+  uploadStatusText: {
+    ...typography.caption,
+    color: colors.slate600,
+    marginTop: 8,
+  },
   slotLabel: {
     position: 'absolute',
     left: 0,

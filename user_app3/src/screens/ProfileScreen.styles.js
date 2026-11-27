@@ -1,0 +1,48 @@
+import { StyleSheet } from 'react-native';
+
+export const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: '#F3F4F6' },
+  header: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  backBtn: { width: 36, height: 36, justifyContent: 'center' },
+  headerTitle: { fontSize: 22, fontWeight: 'bold', color: '#1F2937' },
+  content: { padding: 16, paddingBottom: 40 },
+  avatarWrap: { alignItems: 'center', marginVertical: 16 },
+  avatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    backgroundColor: '#2563EB',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarText: { color: '#FFFFFF', fontSize: 36, fontWeight: 'bold' },
+  label: { fontSize: 13, fontWeight: '600', color: '#374151', marginBottom: 8, marginTop: 12 },
+  input: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 50,
+    justifyContent: 'center',
+    fontSize: 14,
+    color: '#1F2937',
+  },
+  inputDisabled: { backgroundColor: '#F1F5F9' },
+  disabledText: { fontSize: 14, color: '#64748B' },
+  hint: { fontSize: 12, color: '#94A3B8', marginTop: 6 },
+  saveBtn: {
+    backgroundColor: '#1D4ED8',
+    height: 50,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 28,
+  },
+  saveBtnDisabled: { backgroundColor: '#9CA3AF' },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+});

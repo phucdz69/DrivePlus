@@ -1,0 +1,13 @@
+{
+	"folders": [
+		{
+			"name": "DrivePlus-demo",
+			"path": "."
+		},
+		{
+			"name": "user_app1",
+			"path": "../../Desktop/user_app1"
+		}
+	],
+	"settings": {}
+}

@@ -9,7 +9,10 @@
   "scripts": {
     "dev": "node --watch --env-file=.env src/server.js",
     "start": "node --env-file=.env src/server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "seed:accounts": "node scripts/seed_demo_accounts.js",
+    "demo:hybrid": "node scripts/run_hybrid_demo.js",
+    "sim:gui": "node scripts/visual_simulator.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.118.0",

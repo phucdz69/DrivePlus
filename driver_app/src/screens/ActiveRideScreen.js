@@ -198,14 +198,12 @@ export default function ActiveRideScreen() {
     });
   };
 
-  const handleHandoverSubmitted = () => {
+  const handleHandoverSubmitted = async () => {
     setHandoverVisible(false);
-    if (customAction?.nextStatus) {
-      session.advance(customAction.nextStatus);
-    } else if (status === 'arrived') {
-      session.advance('in_progress');
-    } else if (status === 'in_progress') {
-      session.advance('completed');
+    const targetNext =
+      customAction?.nextStatus ?? (status === 'arrived' ? 'in_progress' : status === 'in_progress' ? 'completed' : null);
+    if (targetNext) {
+      await session.advance(targetNext);
     }
   };
 

@@ -62,10 +62,8 @@ export const advanceBookingStop = async (bookingId, stopIndex, action) => {
     const { data: authData } = await supabase.auth.getSession();
     const token = authData?.session?.access_token;
 
-    let apiUrl = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
-    if (Platform.OS === 'web') {
-      apiUrl = 'http://localhost:4000';
-    } else {
+    let apiUrl = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+    if (Platform.OS !== 'web' && (!process.env.EXPO_PUBLIC_API_URL || /localhost|127\.0\.0\.1/.test(apiUrl))) {
       const hostUri = Constants.expoConfig?.hostUri || Constants.manifest2?.extra?.expoGo?.debuggerHost;
       if (hostUri) {
         const hostIp = hostUri.split(':')[0];
@@ -74,7 +72,7 @@ export const advanceBookingStop = async (bookingId, stopIndex, action) => {
     }
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 2500);
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
 
     const res = await fetch(`${apiUrl}/bookings/${bookingId}/stop`, {
       method: 'POST',

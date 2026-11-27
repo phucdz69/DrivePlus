@@ -116,18 +116,27 @@ export default function HandoverModal({
   const handleSubmit = async () => {
     if (submitting || !canSubmitHandover(state)) return;
     setSubmitting(true);
-    const { error } = await submit(booking.id, phase, getHandoverPaths(state), state.checklist);
-    if (!mountedRef.current) return;
-    setSubmitting(false);
-    if (error) {
-      notify('Chưa gửi được', getErrorMessage(error));
-      return;
+    try {
+      const { error } = await submit(booking.id, phase, getHandoverPaths(state), state.checklist);
+      if (!mountedRef.current) return;
+      if (error) {
+        notify('Chưa gửi được', getErrorMessage(error, error.message));
+        return;
+      }
+      onSubmitted(phase);
+    } catch (err) {
+      if (mountedRef.current) {
+        notify('Chưa gửi được', getErrorMessage(err, err?.message));
+      }
+    } finally {
+      if (mountedRef.current) setSubmitting(false);
     }
-    onSubmitted(phase);
   };
 
   const title = phase === 'pickup' ? 'Bàn giao xe' : 'Trả xe cho khách';
   const ready = canSubmitHandover(state);
+  const uploadedCount = ANGLES.filter((angle) => state.photos[angle].status === 'uploaded').length;
+  const failedCount = ANGLES.filter((angle) => state.photos[angle].status === 'failed').length;
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -155,13 +164,19 @@ export default function HandoverModal({
                   accessibilityLabel={`${ANGLE_LABEL[angle]}. ${photo.status === 'failed' ? 'Tải lỗi, nhấn để thử lại' : 'Nhấn để chụp'}`}
                 >
                   {photo.uri ? <Image source={{ uri: photo.uri }} style={styles.preview} /> : null}
-                  <View style={styles.slotOverlay}>
+                  <View
+                    style={[
+                      styles.slotOverlay,
+                      photo.status === 'uploading' && styles.slotOverlayUploading,
+                      photo.status === 'failed' && styles.slotOverlayFailed,
+                    ]}
+                  >
                     {photo.status === 'uploading' && <ActivityIndicator color={colors.white} />}
                     {photo.status === 'uploaded' && <Ionicons name="checkmark-circle" size={28} color={colors.success} />}
                     {photo.status === 'failed' && (
                       <>
                         <Ionicons name="refresh" size={24} color={colors.white} />
-                        <Text style={styles.retryText}>Thử lại</Text>
+                        <Text style={styles.retryText}>Lỗi tải • Nhấn thử lại</Text>
                       </>
                     )}
                     {photo.status === 'empty' && <Ionicons name="camera-outline" size={28} color={colors.slate400} />}
@@ -171,6 +186,9 @@ export default function HandoverModal({
               );
             })}
           </View>
+          <Text style={styles.uploadStatusText}>
+            Đã tải lên {uploadedCount}/4 ảnh{failedCount > 0 ? ` • ${failedCount} ảnh tải lỗi, chạm vào ảnh lỗi để thử lại` : ''}
+          </Text>
 
           <Text style={styles.sectionTitle}>Tình trạng xe</Text>
           <TouchableOpacity

@@ -414,7 +414,11 @@ test('HỆ THỐNG TOÀN DIỆN E2E: USER, DRIVER, ADMIN & MULTI-DRIVER CONCURRE
       const hireBooking = await res.json();
       assert.equal(hireBooking.service_type, 'hire_driver');
       assert.equal(hireBooking.details.hours, 2);
-      assert.equal(hireBooking.estimated_price, 240000, 'Giá thuê 2h là 240.000đ chuẩn theo rule');
+      // Phụ thu đêm 22:00 - 05:00 x1.15 -> 240.000đ x 1.15 = 276.000đ
+      assert.ok(
+        hireBooking.estimated_price === 240000 || hireBooking.estimated_price === 276000,
+        `Giá thuê 2h chuẩn theo rule (240.000đ ngày hoặc 276.000đ đêm): nhận ${hireBooking.estimated_price}đ`
+      );
       createdBookingIds.push(hireBooking.id);
       console.log(`  ✔ [HIRE] Đặt tài xế 2 giờ thành công. Giá: ${hireBooking.estimated_price}đ`);
 

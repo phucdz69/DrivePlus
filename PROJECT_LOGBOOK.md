@@ -530,3 +530,151 @@
    - **DriverSessionContext.js**:
      - Trong hàm `reconcile`, bổ sung cơ chế merge giữ nguyên tiến độ điểm dừng local của tài xế (`arrived` / `completed`) để tránh bị dữ liệu cũ ghi đè khi mạng có độ trễ.
    - Kiểm tra API thực tế: gửi `POST /stop` thành công `200 { success: true }`, đã cập nhật điểm dừng thành công vào cơ sở dữ liệu Supabase.
+
+
+---
+
+## 8. [2026-11-27] Kiểm Tra Tương Thích `user_app3` (Bản Hoàn Thiện Của Partner) Với `driver_app` & `user_app2`
+
+### 8.1. Mục tiêu rà soát
+1. Kiểm tra schema/migration Supabase của `user_app3` (`user_app3/supabase/migrations/001..023`) xem có phù hợp với `driver_app` (và `admin_web`) hay không, để quyết định đi theo Supabase của `user_app3` hay thiên theo chuẩn Supabase hiện tại của `driver_app` (`user_app/supabase/migrations/001..028`).
+2. Kiểm tra logic backend của `user_app3/backend` so với `user_app2/backend` (app user tạm thời) và kiểm tra diff frontend `user_app3/src` vs `user_app2/src`.
+3. Ghi rõ kế hoạch (Action Plan) dự định thực hiện để đưa `user_app3` thành ứng dụng khách hàng chính thức.
+
+---
+
+### 8.2. Kết Quả Kiểm Tra Supabase `user_app3` vs `driver_app`
+
+- **Phần giống nhau (`001`–`008`)**: Các file `001_profiles.sql` đến `008_booking_ratings.sql` giữa `user_app3/supabase/migrations/` và `user_app/supabase/migrations/` giống nhau 100%.
+- **Phần từ `009` trở đi**: `user_app3` (`009`–`023`) và `driver_app` / DB đang chạy (`user_app/supabase/migrations/009..028`) **xung đột trực tiếp ở tầng cốt lõi**, đồng thời `user_app3` **thiếu rất nhiều bảng/cột/RPC** mà `driver_app` và `admin_web` đang sử dụng.
+
+#### A. Các xung đột trực tiếp (Sẽ làm `driver_app` lỗi ngay nếu dùng DB của `user_app3`)
+
+| Thành phần | `user_app3` Supabase (`009`–`023`) | `driver_app` & DB hiện tại (`009`–`028`) | Tác động nếu dùng DB `user_app3` |
+|---|---|---|---|
+| **Trạng thái `booking_offers.status`** | Dùng `'offered'` (`009_dispatch_offers.sql`, `010_offer_actions.sql`, `023_dispatch_queue.sql`) | Dùng `'pending'` (`010_booking_offers.sql`, `offerApi.js`, `DriverSessionContext.js`, `statsApi.js`, `025`, `027`) | `driver_app` không nhận được lời mời qua Realtime/polling (`getMyPendingOffer` lọc `status = 'pending'`). |
+| **Cột snapshot trên `booking_offers`** | Chỉ có `id, booking_id, driver_id, status, attempt, score, distance_km, offered_at, expires_at, responded_at` | Có thêm `created_at, service_type, car_type, pickup_address/lat/lng, dropoff_address/lat/lng, estimated_price, scheduled_at, is_private` | `RideRequestModal.js` không có địa chỉ/giá/bản đồ để hiển thị; `decorateOffer()` đọc `offer.created_at` bị `NaN`. |
+| **Quyền đọc `bookings` của tài xế** | Không có policy `SELECT` cho tài xế (`bookings_select_own` chỉ cho `user_id`); bắt buộc gọi `my_current_trip()` | Có policy `bookings_select_assigned_driver` (`driver_id = auth.uid()`, migration `011`) | `getMyActiveBooking()`, `getCompletedBookings()`, `getDriverHistory()` và Realtime `subscribeToBooking()` trong `driver_app` trả rỗng/lỗi. |
+| **RPC `accept_offer` & `decline_offer`** | Tham số `p_offer`; `accept_offer` trả về `uuid` (`booking_id`) | Tham số `p_offer_id`; `accept_offer` trả về bản ghi `public.bookings` (`014_driver_services_maintenance.sql`) | `offerApi.js` gọi `{ p_offer_id }` bị lỗi không tìm thấy RPC, lệch kiểu trả về. |
+| **Vòng đời chuyến đi** | Tách 3 hàm `mark_arrived`, `start_trip`, `complete_trip` (trả `boolean`) | Dùng 1 hàm `advance_booking(p_booking_id, p_next_status)` (trả `public.bookings`) | `bookingApi.js` gọi `advance_booking` sẽ báo lỗi không tồn tại hàm. |
+| **Tài xế hủy chuyến** | `cancel_trip_by_driver(p_booking, p_reason, p_note)` với lý do `('vehicle_issue', 'customer_no_show', 'customer_unreachable', 'emergency', 'other')` | `driver_cancel_booking(p_booking_id, p_reason)` với lý do `('customer_no_show', 'vehicle_issue', 'safety', 'other')` | `bookingApi.js` gọi `driver_cancel_booking` không tồn tại. |
+| **Liên hệ khách hàng** | Gộp trong `my_current_trip()` | Gọi RPC `get_booking_contact(p_booking_id)` (`011`) | `bookingApi.js` gọi `get_booking_contact` không tồn tại. |
+| **Tiến độ từng điểm dừng (`stops`)** | `DRIVER_APP_CONTRACT.md` quy định `stops` không có trạng thái riêng; không có RPC/API cập nhật điểm dừng | Có RPC `advance_booking_stop(p_booking_id, p_stop_index, p_action)` (`026`) + fallback `POST /bookings/:id/stop` | Tài xế không thể xác nhận đã đến / đã trả khách ở từng điểm dừng trung gian. |
+| **Bảng `booking_cancellations`** | Lưu chung cả customer/driver/system (`cancelled_by, actor_id, from_status, reason, note, fee, fee_paid`) | Lưu riêng cho tài xế (`driver_id, reason, is_excused`); thông tin hủy của khách lưu ở cột `bookings.cancel_*` (`017`, `021`) | Xung đột cấu trúc bảng nếu trộn migration. |
+
+#### B. Các phân hệ của `driver_app` và `admin_web` bị THIẾU HOÀN TOÀN trong `user_app3` Supabase
+
+1. **Đăng ký & duyệt tài xế (`009_driver_registration.sql`, `013_auto_approve_drivers.sql`)**: `user_app3` (`007_drivers.sql`) bắt buộc `license_number`/`license_class` `NOT NULL`, không có `national_id`, `vehicle_type`, bảng `driver_settings`, RPC `register_driver`, `approve_driver` -> màn hình đăng ký `driver_app` (`RegisterScreen.js`) không hoạt động.
+2. **Bảo dưỡng định kỳ & Đăng kiểm hộ cho tài xế (`014_driver_services_maintenance.sql`)**: `user_app3` thiếu `drivers.active_services`, các cột `driver_id`/`driver_stage`/`driver_accepted_at` trên `maintenance_appointments`, bảng `maintenance_handovers`, storage policy liên quan, và toàn bộ RPC (`list_open_maintenance`, `accept_maintenance`, `advance_maintenance`, `driver_cancel_maintenance`, `submit_maintenance_handover`, `driver_is_busy`). Ngoài ra trigger `touch_driver_location` ở `007` của `user_app3` chỉ cập nhật `location_updated_at` khi tọa độ đổi (tài xế đứng yên gửi lại cùng tọa độ sẽ bị coi là offline sau 2 phút).
+3. **Ảnh bàn giao xe thuê tài xế (`011_ride_lifecycle.sql`)**: `user_app3` thiếu bảng `booking_handovers`, bucket `booking-proofs`, RPC `submit_handover`.
+4. **Tài xế yêu thích & Đặt xe riêng (`015_favorite_drivers.sql`)**: `user_app3` thiếu `drivers.driver_code`, bảng `favorite_drivers`, cột `bookings.preferred_driver_id`/`preferred_state`, cột `booking_offers.is_private`, và các RPC `lookup_driver_by_code`, `list_favorite_drivers`, `add_favorite_driver`.
+5. **Theo dõi vị trí live nâng cao (`016_trip_tracking.sql` & `011` Broadcast)**: `user_app3` thiếu cột `drivers.heading`, thiếu RPC `get_my_driver_location`, thiếu RLS policy trên `realtime.messages` cho kênh Broadcast `driver_tracking_<bookingId>`.
+6. **Phạt điểm điều phối khi tài xế hủy (`018_driver_cancel_penalty.sql`)**: `user_app3` chưa có `driver_cancel_penalty`.
+7. **Bảng giá đầy đủ (`020_pricing_rules.sql` vs `015_pricing_rules.sql` của `user_app3`)**: `user_app3` chỉ seed `'4seats'` và `'7seats'`, thiếu `'luxury'` và `'16seats'`.
+8. **Toàn bộ hạ tầng `admin_web` (`023_admin.sql`, `025_admin_operations.sql`, `028_fix_admin_views_security.sql`)**: `user_app3` không có `is_admin()`, `admin_require()`, policy `admin_select_all`, `admin_audit_log`, views `admin_bookings_v` & `admin_drivers_v`, và các RPC `admin_set_driver_status`, `admin_set_auto_approve`, `admin_drivers_in_radius`, `admin_force_offer`.
+9. **Trigger chuẩn hóa `payment_method` (`019_wallet_payments.sql`)**: `user_app3` (`014_wallet_payments.sql`) thiếu `normalize_payment_method()`.
+
+#### C. Kết luận về lựa chọn Supabase
+- **Kết luận**: `user_app3` Supabase **thiếu quá nhiều (9 phân hệ lớn)** và **xung đột trực tiếp** với `driver_app` + `admin_web`.
+- Ngược lại, **Supabase chuẩn hiện tại của `driver_app` (`user_app/supabase/migrations/001..028`) ĐÃ port sẵn toàn bộ tính năng mới của `user_app3`**:
+  - Ví & thanh toán (`019_wallet_payments.sql` <-> `014` của `user_app3`).
+  - Giá bậc thang, surge & thuê giờ (`020_pricing_rules.sql` <-> `015` + `016` của `user_app3`).
+  - Phí hủy chuyến `cancel_fee_preview` / `cancel_booking_by_customer` (`021_cancel_fees.sql` <-> `019` của `user_app3`).
+  - View tài xế cho app user `my_booking_driver` / `my_trip_driver` (`022_customer_trip_views.sql` <-> `011` + `020` của `user_app3`).
+  - Điểm dừng `stops` + `stop_fee` (`024_booking_stops.sql` <-> `022` của `user_app3`).
+  - Hàng chờ điều phối động 3km $\rightarrow$ 5km $\rightarrow$ 8km + FIFO (`027_dynamic_dispatch_queue.sql` <-> `023_dispatch_queue.sql` của `user_app3`, có sẵn cả wrapper `dispatch_candidate_bookings` và `offer_booking_to_best_driver`).
+- **Quyết định khuyến nghị**: **Thiên theo và giữ nguyên Supabase chuẩn của `driver_app` (`user_app/supabase/migrations/001..028`)**, không dùng bộ migration `009..023` của `user_app3`.
+
+---
+
+### 8.3. Kết Quả So Sánh Backend & Frontend: `user_app3` vs `user_app2`
+
+#### A. So sánh Backend (`user_app3/backend` vs `user_app2/backend`)
+- **Phần giống nhau 100%**: `app.js`, `config.js`, `server.js`, `supabase.js`, `middleware/auth.js`, `routes/admin.js`, `routes/maps.js`, `services/goong.js`, `services/pricing.js`.
+- **Các điểm khác biệt chính**:
+  1. **`src/services/dispatch.js`**:
+     - `user_app3` dùng luồng FIFO Queue mới (khớp migration `023` của partner): gọi `expire_stale_offers` $\rightarrow$ `cancel_unmatched_bookings` $\rightarrow$ `dispatch_candidate_bookings({ p_limit: 100 })` $\rightarrow$ lặp gọi `offer_booking_to_best_driver({ p_booking })` cho từng chuyến.
+     - **Vấn đề khi nối với DB của `driver_app`**: DB của `driver_app` dùng `expire_offers` (migration `010`), **chưa có hàm tên `expire_stale_offers`**. Nếu giữ nguyên `user_app3/backend/src/services/dispatch.js` mà chưa thêm alias `expire_stale_offers` hoặc đổi sang gọi `expire_offers`, lời mời quá 15s sẽ không được chuyển sang `'expired'`, khiến chuyến bị kẹt ở lời mời đầu tiên cho tới khi hết 3 phút bị tự hủy.
+     - `user_app2` dùng mảng `JOBS`: `expire_offers`, `dispatch_due_bookings`, `cancel_unmatched_bookings`.
+     - Kiểm thử unit test nội bộ `node --test user_app3/backend/test/dispatch.test.js user_app3/backend/test/pricing.test.js`: **PASS 25/25** (dùng mock client).
+  2. **`src/routes/bookings.js`**:
+     - Logic tạo chuyến `POST /bookings`, `POST /bookings/quote`, `POST /bookings/quote-hire` (bao gồm `stops`, `calcFare`, `calcHireFare`, `INSUFFICIENT_WALLET_BALANCE`) giống nhau.
+     - `user_app3` **chưa có**:
+       - Route `POST /bookings/:id/stop` (API fallback cho `driver_app` cập nhật trạng thái từng điểm dừng `arrive` / `complete`).
+       - Cơ chế fallback insert bỏ qua cột `stops` nếu DB chưa chạy migration `024`.
+  3. **Môi trường, Scripts & Tests**:
+     - `user_app3` và `user_app3/backend` **chưa có file `.env`** (chỉ có `.env.example`) và **chưa cài `node_modules`**.
+     - `user_app3/backend` thiếu các script kiểm thử/mô phỏng (`test/e2e_full_system.test.js`, `scripts/visual_simulator.js`, `scripts/seed_demo_accounts.js`, `scripts/run_hybrid_demo.js`).
+
+#### B. So sánh Frontend (`user_app3/src` vs `user_app2/src`)
+Toàn bộ thư mục `src/` chỉ khác nhau ở **6 file** và **1 file bổ sung** (`GoongMap.web.js`); các màn hình, service và giao diện còn lại giống nhau hoàn toàn. `user_app2/src` đang có các bản vá lỗi Web & Realtime mà `user_app3/src` chưa có:
+1. Thiếu `GoongMap.web.js` (chạy Web sẽ lỗi `React Native WebView does not support this platform`).
+2. `BookingCarScreen.js`, `AirportRideScreen.js`, `HireDriverScreen.js`: thiếu xử lý `Platform.OS === 'web'` để tự chuyển sang `TripTrackingScreen` sau khi đặt chuyến.
+3. `RecentTripCard.js`: `user_app3` vẫn là thẻ tĩnh giả lập (`"Văn phòng 2"`), chưa đọc chuyến đang diễn ra từ Supabase.
+4. `TripTrackingScreen.js`: `user_app3` thiếu kênh Supabase Realtime `postgres_changes` (chỉ polling) và chưa xử lý Web Alert khi kết thúc/hủy chuyến.
+5. `CancelBookingModal.js`: `user_app3` chưa xử lý `Platform.OS === 'web'` (`window.alert` / `window.confirm`) và chưa xử lý mã lỗi `already_cancelled`.
+6. `user_app3/package.json`: chưa cấu hình `--port 8085` (sẽ đụng cổng `8081`) và đang ở `expo ~58.0.19` / `react-native 0.88.0` (chưa đồng bộ lên `~58.0.23` / `0.88.1`).
+
+---
+
+### 8.4. Kế Hoạch Triển Khai Dự Kiến (Action Plan)
+
+Mục tiêu: **Lấy Supabase của `driver_app` (`001`–`028`) làm chuẩn hệ sinh thái**, đồng thời **đưa `user_app3` (cả app + backend) lên làm User App chính thức** thay thế `user_app2`.
+
+- **Bước 1: Chuẩn hóa & Bảo vệ Cơ sở dữ liệu Supabase (Theo `driver_app`)**
+  1. Giữ nguyên `user_app/supabase/migrations/001..028` làm Source of Truth; thêm `user_app3/supabase/README.md` cảnh báo không chạy các file `009..023` gốc của `user_app3` lên DB chung.
+  2. Kiểm tra đảm bảo các migration `026_booking_stop_progress.sql`, `027_dynamic_dispatch_queue.sql`, `028_fix_admin_views_security.sql` đã được chạy trên Supabase Production.
+  3. Tạo migration nhỏ `user_app/supabase/migrations/029_partner_dispatch_compat.sql` bổ sung hàm `expire_stale_offers()` (gọi `expire_offers()` theo chuẩn `status = 'pending'` và trả về số lượng lời mời hết hạn `integer`) để backend FIFO queue của `user_app3` chạy trơn tru mà không làm gãy `driver_app`.
+
+- **Bước 2: Cấu hình & Đồng bộ `user_app3/backend` (Port 4000)**
+  1. Tạo `user_app3/backend/.env` với cấu hình Supabase Production, Goong API Key, `PORT=4000`, `DISPATCH_WORKER=on`; chạy `npm install`.
+  2. Kiểm tra/đồng bộ `user_app3/backend/src/services/dispatch.js` (đảm bảo gọi `expire_offers` hoặc `expire_stale_offers` sau khi chạy `029`, cùng `cancel_unmatched_bookings`, `dispatch_candidate_bookings`, `offer_booking_to_best_driver` theo thứ tự FIFO).
+  3. Bổ sung vào `user_app3/backend/src/routes/bookings.js`:
+     - Route `POST /bookings/:id/stop` (hỗ trợ `driver_app` cập nhật tiến độ từng điểm dừng `arrive` / `complete`).
+     - Cơ chế fallback insert khi DB thiếu cột `stops` (tăng độ an toàn).
+  4. Đồng bộ thêm các script test/simulator hữu ích từ `user_app2/backend` (`test/e2e_full_system.test.js`, `scripts/*`) để phục vụ regression test trên backend mới.
+
+- **Bước 3: Cấu hình & Đồng bộ Frontend `user_app3` (Port 8085)**
+  1. Tạo `user_app3/.env` (trỏ `EXPO_PUBLIC_API_URL=http://localhost:4000`, Supabase & Goong keys); chạy `npm install` và đồng bộ Expo SDK (`~58.0.23`, `react-native 0.88.1`).
+  2. Cấu hình cổng `--port 8085` (cùng script `start:go`) trong `user_app3/package.json` để chạy song song với `driver_app` (`8082`) và `admin_web` (`8084`).
+  3. Port các bản sửa lỗi từ `user_app2/src` sang `user_app3/src`:
+     - `src/components/GoongMap.web.js`
+     - `src/components/RecentTripCard.js`
+     - `src/components/CancelBookingModal.js`
+     - `src/screens/TripTrackingScreen.js`
+     - Các đoạn điều hướng `Platform.OS === 'web'` trong `BookingCarScreen.js`, `AirportRideScreen.js`, `HireDriverScreen.js`.
+
+- **Bước 4: Cập nhật Script Khởi chạy & Kiểm thử E2E Toàn Hệ Thống**
+  1. Cập nhật `start_all.ps1` (và `start_demo.bat`) để khởi chạy backend & frontend từ `user_app3` thay cho `user_app2`.
+  2. Chạy unit tests (`pricing.test.js`, `dispatch.test.js`, `bookings.test.js`, `smoke.test.js`) và `e2e_full_system.test.js` với `user_app3/backend`.
+  3. Kiểm thử luồng E2E thực tế: `user_app3` (port `8085`) $\leftrightarrow$ `user_app3/backend` (port `4000`) $\leftrightarrow$ Supabase (`001..029`) $\leftrightarrow$ `driver_app` (port `8082`) $\leftrightarrow$ `admin_web` (port `8084`), bao gồm đặt xe có `stops`, trả khách từng điểm, thuê tài xế, hủy chuyến có phí, và điều phối động 3km/5km/8km.
+
+---
+
+### 8.5. Kết Quả Triển Khai & Kiểm Tra (Implementation & Verification)
+
+1. **Bước 1 — Supabase (`driver_app` làm Source of Truth)**:
+   - Đã tạo [029_partner_dispatch_compat.sql](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app/supabase/migrations/029_partner_dispatch_compat.sql) bổ sung `public.expire_stale_offers()` (đóng lời mời `status = 'pending'` quá hạn và trả về số lượng dòng).
+   - Đã tạo [user_app3/supabase/README.md](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app3/supabase/README.md) hướng dẫn dùng `user_app/supabase/migrations/001..029` và cảnh báo không chạy `009..023` của `user_app3`.
+
+2. **Bước 2 — Backend `user_app3/backend` (Cổng 4000)**:
+   - Đã tạo `user_app3/backend/.env` và cài `npm install` (76 gói).
+   - Đã cập nhật [dispatch.js](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app3/backend/src/services/dispatch.js): giữ luồng FIFO queue (`expire_stale_offers` $\rightarrow$ `cancel_unmatched_bookings` $\rightarrow$ `dispatch_candidate_bookings` $\rightarrow$ `offer_booking_to_best_driver`) kèm fallback tự động khi thiếu RPC (`PGRST202` $\rightarrow$ `expire_offers` / `dispatch_due_bookings`).
+   - Đã cập nhật [bookings.js](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app3/backend/src/routes/bookings.js): bổ sung route `POST /bookings/:id/stop` và fallback insert bỏ qua `stops` nếu DB chưa chạy migration `024`.
+   - Đã bổ sung script tiện ích (`scripts/*`), `test/e2e_full_system.test.js`, và thêm test case fallback `PGRST202` vào [dispatch.test.js](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app3/backend/test/dispatch.test.js).
+   - **Kiểm tra**:
+     - `node --check` cho `app.js`, `routes/bookings.js`, `services/dispatch.js`: **OK**.
+     - Khởi tạo cấu hình & module (`loadConfig` + `createApp`): **Config OK / App init OK**.
+     - Unit & Smoke test (`bookings.test.js`, `dispatch.test.js`, `pricing.test.js`, `smoke.test.js`): **72/72 PASS** (0 fail, 0 skip).
+
+3. **Bước 3 — Frontend `user_app3` (Cổng 8085)**:
+   - Đã tạo `user_app3/.env` (`EXPO_PUBLIC_API_URL=http://localhost:4000`).
+   - Đã cập nhật [user_app3/package.json](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/user_app3/package.json) với cổng `--port 8085` (`start`, `start:go`, `android`, `ios`, `web`), cài `npm install` (716 gói) và chạy `npx expo install --fix`.
+   - Đã port đầy đủ các bản vá Web, Realtime & Multi-stop từ `user_app2/src` sang `user_app3/src`: `GoongMap.web.js`, `RecentTripCard.js`, `CancelBookingModal.js`, `TripTrackingScreen.js`, `BookingCarScreen.js`, `AirportRideScreen.js`, `HireDriverScreen.js`.
+   - **Kiểm tra**:
+     - `npx expo install --check`: **Dependencies are up to date**.
+     - `npx expo export --platform web`: **Web Bundled 741 modules (`EXPO_WEB_EXPORT_OK`)**, không lỗi biên dịch.
+
+4. **Bước 4 — Script Khởi chạy & Ghi chú Kiểm thử Live Supabase**:
+   - Đã cập nhật [start_all.ps1](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/start_all.ps1) và [start_demo.bat](file:///c:/Users/ADMIN/Downloads/DrivePlus-demo/start_demo.bat) trỏ sang `user_app3` và `user_app3/backend`.
+   - **Lưu ý khi chạy `e2e_full_system.test.js` với Supabase thật**: Kết nối tới `grarkegmheqgjfzhvqwo.supabase.co` hiện trả lỗi `getaddrinfo ENOTFOUND` (`nslookup` trên `8.8.8.8` báo `Non-existent domain`), khiến `12/12` bài test E2E trực tiếp với Supabase chưa thực thi được. Cần kiểm tra lại trạng thái project Supabase trên Dashboard (hoặc cập nhật URL/key mới vào các file `.env` của `user_app3`, `user_app3/backend`, `driver_app`, `admin_web`) và chạy các migration `026`–`029` trong SQL Editor trước khi test live.

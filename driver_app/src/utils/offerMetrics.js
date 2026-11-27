@@ -24,6 +24,7 @@ export const formatCountdown = (seconds) => {
 };
 
 export const CAR_TYPE_LABEL = {
+  motorbike: 'Xe máy',
   '4seats': 'Xe 4 chỗ',
   '7seats': 'Xe 7 chỗ',
   '16seats': 'Xe 16 chỗ',

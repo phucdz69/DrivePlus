@@ -209,6 +209,8 @@ npm run dev
 * **Mật khẩu:** `123456` *(hoặc đăng nhập bằng số điện thoại OTP)*
 * *Ghi chú:* Khi đăng ký tài xế mới, tài khoản sẽ ở mục **"Chờ duyệt"** trên Admin Portal (`http://localhost:8084/drivers`). Admin bấm **"Phê duyệt"** thì tài xế mới có thể bật trực tuyến nhận cuốc.
 
+---
+
 ## 🗄️ Cấu Trúc Cơ Sở Dữ Liệu & Migrations
 
 Nguồn sự thật duy nhất (Source of Truth) của database nằm tại thư mục:  
