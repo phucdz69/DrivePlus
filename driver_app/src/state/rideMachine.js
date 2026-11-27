@@ -34,21 +34,16 @@ const toIdle = (state, extra = {}) => ({
   ...extra,
 });
 
-// Bước tiếp theo của chuyến, tùy trạng thái và loại dịch vụ.
+// Bước tiếp theo của chuyến, tùy trạng thái hiện tại.
 export function deriveNextAction(booking) {
   if (!booking) return null;
-  const isHire = booking.service_type === 'hire_driver';
   switch (booking.status) {
     case 'accepted':
       return { nextStatus: 'arrived', label: 'Đã đến điểm đón', requiresHandover: null };
     case 'arrived':
-      return isHire
-        ? { nextStatus: 'in_progress', label: 'Chụp ảnh bàn giao xe', requiresHandover: 'pickup' }
-        : { nextStatus: 'in_progress', label: 'Bắt đầu chuyến', requiresHandover: null };
+      return { nextStatus: 'in_progress', label: 'Bắt đầu chuyến', requiresHandover: null };
     case 'in_progress':
-      return isHire
-        ? { nextStatus: 'completed', label: 'Chụp ảnh trả xe', requiresHandover: 'return' }
-        : { nextStatus: 'completed', label: 'Hoàn thành chuyến', requiresHandover: null };
+      return { nextStatus: 'completed', label: 'Hoàn thành chuyến', requiresHandover: null };
     default:
       return null;
   }

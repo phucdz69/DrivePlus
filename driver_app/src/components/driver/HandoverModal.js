@@ -59,6 +59,7 @@ export default function HandoverModal({
   const [submitting, setSubmitting] = useState(false);
   const stateRef = useRef(state);
   const attemptRef = useRef(0);
+  const latestAttemptRef = useRef({ front: 0, rear: 0, left: 0, right: 0 });
   const mountedRef = useRef(true);
   const [enqueue] = useState(() => createLimiter(MAX_PARALLEL_UPLOADS));
 
@@ -76,18 +77,30 @@ export default function HandoverModal({
   const enqueueUpload = useCallback(
     (angle, uri, attemptId) => {
       enqueue(async () => {
-        // Đã có lần chụp mới hơn thì bỏ, đỡ tốn dữ liệu.
-        if (stateRef.current.photos[angle].attemptId !== attemptId) return;
-        const { data, error } = await uploadHandoverPhoto({
-          bookingId: booking.id,
-          userId,
-          phase,
-          angle,
-          uri,
-        });
-        if (!mountedRef.current) return;
-        if (error) dispatch({ type: 'UPLOAD_FAIL', angle, attemptId, error: error.message });
-        else dispatch({ type: 'UPLOAD_OK', angle, attemptId, path: data.path });
+        // Kiểm tra theo ref đồng bộ tức thì (tránh bị stale do useEffect chạy sau render).
+        if (latestAttemptRef.current[angle] !== attemptId) return;
+        try {
+          const { data, error } = await uploadHandoverPhoto({
+            bookingId: booking.id,
+            userId,
+            phase,
+            angle,
+            uri,
+          });
+          if (!mountedRef.current) return;
+          if (latestAttemptRef.current[angle] !== attemptId) return;
+          if (error) {
+            dispatch({ type: 'UPLOAD_FAIL', angle, attemptId, error: error.message || 'Lỗi tải ảnh' });
+          } else if (data?.path) {
+            dispatch({ type: 'UPLOAD_OK', angle, attemptId, path: data.path });
+          } else {
+            dispatch({ type: 'UPLOAD_FAIL', angle, attemptId, error: 'Không nhận được đường dẫn ảnh sau khi tải.' });
+          }
+        } catch (err) {
+          if (!mountedRef.current) return;
+          if (latestAttemptRef.current[angle] !== attemptId) return;
+          dispatch({ type: 'UPLOAD_FAIL', angle, attemptId, error: err?.message || 'Lỗi tải ảnh lên máy chủ.' });
+        }
       });
     },
     [booking.id, enqueue, phase, userId],
@@ -103,6 +116,7 @@ export default function HandoverModal({
     if (!data?.uri) return;
     attemptRef.current += 1;
     const attemptId = attemptRef.current;
+    latestAttemptRef.current[angle] = attemptId;
     dispatch({ type: 'CAPTURED', angle, uri: data.uri, attemptId });
     enqueueUpload(angle, data.uri, attemptId);
   };
@@ -145,6 +159,7 @@ export default function HandoverModal({
     }
     attemptRef.current += 1;
     const attemptId = attemptRef.current;
+    latestAttemptRef.current[angle] = attemptId;
     dispatch({ type: 'RETRY', angle, attemptId });
     enqueueUpload(angle, uri, attemptId);
   };
@@ -205,7 +220,7 @@ export default function HandoverModal({
                   accessibilityRole="button"
                   accessibilityLabel={`${ANGLE_LABEL[angle]}. ${photo.status === 'failed' ? 'Tải lỗi, nhấn để thử lại' : 'Nhấn để chọn hoặc chụp ảnh'}`}
                 >
-                  {photo.uri ? <Image source={{ uri: photo.uri }} style={styles.preview} /> : null}
+                  {photo.uri ? <Image source={{ uri: photo.uri }} style={styles.preview} resizeMode="cover" /> : null}
                   <View
                     style={[
                       styles.slotOverlay,

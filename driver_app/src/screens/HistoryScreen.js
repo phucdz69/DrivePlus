@@ -97,6 +97,10 @@ function DetailModal({ item, rating, onClose }) {
                 <>
                   <DetailRow label="Xe" value={[raw.vehicle_make, raw.vehicle_name].filter(Boolean).join(' ') || raw.car_model} />
                   <DetailRow label="Biển số" value={raw.license_plate} />
+                  <DetailRow label="Phí nhận & giao xe" value={raw.transport_fee != null ? formatPrice(raw.transport_fee) : null} />
+                  <DetailRow label="Chi phí dịch vụ/cơ sở" value={raw.repair_quote != null ? formatPrice(raw.repair_quote) : null} />
+                  <DetailRow label="Thanh toán" value={raw.payment_method === 'wallet' ? 'Ví DrivePlus' : raw.payment_method ? 'Tiền mặt' : null} />
+                  <DetailRow label="Ghi chú thương lượng" value={raw.negotiated_note} />
                   <DetailRow label="Hẹn lúc" value={dateTime(raw.scheduled_at)} />
                   <DetailRow label="Cập nhật" value={dateTime(raw.updated_at)} />
                 </>

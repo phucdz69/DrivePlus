@@ -36,8 +36,22 @@ const pickWebImageFile = () =>
         finish({ data: null, error: null });
         return;
       }
-      const objectUrl = URL.createObjectURL(file);
-      finish({ data: { uri: objectUrl, file }, error: null });
+      if (typeof FileReader !== 'undefined') {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string' && reader.result.length > 0) {
+            finish({ data: { uri: reader.result, file }, error: null });
+          } else {
+            finish({ data: { uri: URL.createObjectURL(file), file }, error: null });
+          }
+        };
+        reader.onerror = () => {
+          finish({ data: { uri: URL.createObjectURL(file), file }, error: null });
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+      finish({ data: { uri: URL.createObjectURL(file), file }, error: null });
     };
 
     input.oncancel = () => finish({ data: null, error: null });
@@ -195,10 +209,14 @@ export const uploadHandoverPhoto = async ({ bookingId, userId, phase, angle, uri
     }
 
     const path = `${bookingId}/${resolvedUserId}/${phase}-${angle}-${Date.now()}.jpg`;
-    const { error } = await supabase.storage.from(BUCKET).upload(path, uploadPayload, {
+    const uploadPromise = supabase.storage.from(BUCKET).upload(path, uploadPayload, {
       contentType: 'image/jpeg',
       upsert: false,
     });
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error('Quá thời gian tải ảnh (20s). Kiểm tra mạng và thử lại.')), 20000),
+    );
+    const { error } = await Promise.race([uploadPromise, timeoutPromise]);
     if (error) return { data: null, error };
     return { data: { path }, error: null };
   } catch (error) {

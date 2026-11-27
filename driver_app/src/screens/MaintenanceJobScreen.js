@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Linking, Modal, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { Linking, Modal, ScrollView, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -43,12 +43,23 @@ export default function MaintenanceJobScreen() {
   const { user } = useAuth();
   const { height } = useWindowDimensions();
   const location = useDriverLocation();
-  const { job, busy, error, advance, cancel, finish, clearError } = useMaintenanceJob();
+  const { job, busy, error, advance, cancel, sendQuote, finish, clearError } = useMaintenanceJob();
 
   const [summary, setSummary] = useState(null);
   const [routeLine, setRouteLine] = useState(null);
   const [routeInfo, setRouteInfo] = useState(null);
   const [handoverVisible, setHandoverVisible] = useState(false);
+  const [quoteOpen, setQuoteOpen] = useState(false);
+  const [transportInput, setTransportInput] = useState('');
+  const [repairInput, setRepairInput] = useState('');
+  const [quoteNoteInput, setQuoteNoteInput] = useState('');
+
+  useEffect(() => {
+    if (!job) return;
+    setTransportInput(job.transport_fee != null ? String(job.transport_fee) : '');
+    setRepairInput(job.repair_quote != null ? String(job.repair_quote) : '');
+    setQuoteNoteInput(job.negotiated_note ?? '');
+  }, [job?.id, job?.transport_fee, job?.repair_quote, job?.negotiated_note]);
 
   const jobId = job?.id ?? null;
   const leg = getRouteLeg(job);
@@ -118,6 +129,30 @@ export default function MaintenanceJobScreen() {
     finish();
     navigation.navigate(NavigationName.DriverTabs);
   };
+
+  const handleSendQuote = async () => {
+    const tFee = Number(String(transportInput).replace(/[^\d]/g, '') || 0);
+    const rFee = Number(String(repairInput).replace(/[^\d]/g, '') || 0);
+    if (tFee + rFee <= 0) {
+      notify('Thiếu số tiền', 'Vui lòng nhập phí nhận/giao hoặc chi phí dịch vụ lớn hơn 0đ.');
+      return;
+    }
+    const { error: quoteErr, skipped } = await sendQuote({
+      transportFee: tFee,
+      repairQuote: rFee,
+      note: quoteNoteInput,
+    });
+    if (skipped) return;
+    if (quoteErr) {
+      notify('Chưa gửi được báo giá', getErrorMessage(quoteErr, quoteErr.message));
+      return;
+    }
+    setQuoteOpen(false);
+    notify('Đã gửi báo giá', `Tổng chi phí thương lượng ${formatPrice(tFee + rFee)} đã gửi tới khách hàng để duyệt.`);
+  };
+
+  const totalNegotiated = Number(job?.repair_quote || 0) + Number(job?.transport_fee || 0);
+  const hasAnyQuote = job?.repair_quote != null || job?.transport_fee != null;
 
   const call = () => job?.customer_phone && Linking.openURL(`tel:${job.customer_phone}`);
   const message = () => job?.customer_phone && Linking.openURL(`sms:${job.customer_phone}`);
@@ -199,9 +234,109 @@ export default function MaintenanceJobScreen() {
               <Text style={styles.label}>CƠ SỞ BẢO DƯỠNG</Text>
               <Text style={styles.value}>{job.center_name ?? 'Chưa chọn cơ sở'}</Text>
               <Text style={styles.address}>{job.center_address ?? ''}</Text>
-              <Text style={styles.hint}>
-                {job.transport_fee != null ? `Phí nhận/giao: ${formatPrice(job.transport_fee)}` : 'Phí nhận/giao: DrivePlus đang xác nhận với khách'}
-              </Text>
+            </Card>
+
+            <Card style={styles.card}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <Text style={styles.label}>GIÁ THƯƠNG LƯỢNG & THANH TOÁN</Text>
+                <TouchableOpacity onPress={() => setQuoteOpen((v) => !v)}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.blue600 }}>
+                    {quoteOpen ? 'Thu gọn' : hasAnyQuote ? 'Cập nhật giá' : 'Nhập báo giá'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {hasAnyQuote ? (
+                <View style={{ marginTop: 6, gap: 4 }}>
+                  <Text style={styles.value}>Tổng cộng: {formatPrice(totalNegotiated)}</Text>
+                  <Text style={styles.address}>
+                    Phí nhận/giao: {formatPrice(Number(job.transport_fee || 0))} • Chi phí {job.service_type === 'inspection' ? 'đăng kiểm' : 'sửa chữa'}: {formatPrice(Number(job.repair_quote || 0))}
+                  </Text>
+                  <Text style={[styles.hint, { color: job.customer_approved_at ? colors.success : colors.warning, fontWeight: '700' }]}>
+                    {job.customer_approved_at
+                      ? `✓ Khách đã đồng ý • Trả bằng ${job.payment_method === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}`
+                      : job.status === 'quoted'
+                        ? '⏳ Đang chờ khách đồng ý báo giá và chọn thanh toán'
+                        : `Phương thức dự kiến: ${job.payment_method === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}`}
+                  </Text>
+                  {job.negotiated_note ? (
+                    <Text style={styles.hint}>Ghi chú: {job.negotiated_note}</Text>
+                  ) : null}
+                </View>
+              ) : (
+                <Text style={styles.hint}>
+                  Chưa có báo giá thương lượng. Hãy nhập chi phí dự kiến để khách đồng ý và chọn Tiền mặt hoặc Ví DrivePlus.
+                </Text>
+              )}
+
+              {(quoteOpen || !hasAnyQuote) && (
+                <View style={{ marginTop: 12, gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.slate100 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.slate700 }}>
+                    Phí nhận & giao xe (VNĐ)
+                  </Text>
+                  <TextInput
+                    value={transportInput}
+                    onChangeText={setTransportInput}
+                    keyboardType="numeric"
+                    placeholder="Ví dụ: 100000"
+                    placeholderTextColor="#94A3B8"
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.slate200,
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      backgroundColor: colors.white,
+                      fontSize: 14,
+                      color: colors.slate900,
+                    }}
+                  />
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.slate700 }}>
+                    Chi phí {job.service_type === 'inspection' ? 'đăng kiểm tại trạm' : 'bảo dưỡng / sửa chữa'} (VNĐ)
+                  </Text>
+                  <TextInput
+                    value={repairInput}
+                    onChangeText={setRepairInput}
+                    keyboardType="numeric"
+                    placeholder="Ví dụ: 350000"
+                    placeholderTextColor="#94A3B8"
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.slate200,
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      backgroundColor: colors.white,
+                      fontSize: 14,
+                      color: colors.slate900,
+                    }}
+                  />
+                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.slate700 }}>
+                    Ghi chú thương lượng (không bắt buộc)
+                  </Text>
+                  <TextInput
+                    value={quoteNoteInput}
+                    onChangeText={setQuoteNoteInput}
+                    placeholder="Ví dụ: Đã bao gồm thay dầu và phí cầu đường"
+                    placeholderTextColor="#94A3B8"
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.slate200,
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 9,
+                      backgroundColor: colors.white,
+                      fontSize: 13,
+                      color: colors.slate900,
+                    }}
+                  />
+                  <PrimaryButton
+                    title="Gửi báo giá cho khách"
+                    onPress={handleSendQuote}
+                    loading={busy}
+                  />
+                </View>
+              )}
             </Card>
 
             {canDriverCancel(job) ? (
@@ -246,6 +381,9 @@ export default function MaintenanceJobScreen() {
             <Text style={styles.summaryTitle}>Hoàn tất đơn</Text>
             <Text style={styles.summaryText}>
               Bạn đã trả xe {[summary?.vehicle_make, summary?.vehicle_name].filter(Boolean).join(' ')} cho khách.
+              {summary && (Number(summary.repair_quote || 0) + Number(summary.transport_fee || 0)) > 0
+                ? `\nTổng giá thương lượng: ${formatPrice(Number(summary.repair_quote || 0) + Number(summary.transport_fee || 0))} (${summary.payment_method === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'})`
+                : ''}
             </Text>
             <PrimaryButton title="Về trang chính" onPress={closeSummary} style={styles.summaryButton} />
           </View>

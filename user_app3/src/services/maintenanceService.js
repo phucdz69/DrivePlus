@@ -53,9 +53,23 @@ export const cancelMaintenanceAppointment = (appointmentId) =>
     .select()
     .single();
 
-// Khách đồng ý báo giá của cơ sở
-export const approveMaintenanceQuote = (appointmentId) =>
-  supabase
+// Khách đồng ý giá thương lượng & chọn phương thức thanh toán ('cash' hoặc 'wallet')
+export const approveMaintenanceQuote = async (appointmentId, paymentMethod = 'cash') => {
+  const rpcRes = await supabase
+    .rpc('customer_approve_maintenance_quote', {
+      p_id: appointmentId,
+      p_payment_method: paymentMethod,
+    })
+    .single();
+
+  if (!rpcRes.error) return rpcRes;
+
+  const msg = String(rpcRes.error.message || '').toLowerCase();
+  if (!msg.includes('customer_approve_maintenance_quote') && !msg.includes('schema cache')) {
+    return rpcRes;
+  }
+
+  return supabase
     .from('maintenance_appointments')
     .update({
       status: 'confirmed',
@@ -65,3 +79,4 @@ export const approveMaintenanceQuote = (appointmentId) =>
     .eq('status', 'quoted')
     .select()
     .single();
+};

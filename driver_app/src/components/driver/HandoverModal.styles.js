@@ -32,7 +32,7 @@ export const styles = StyleSheet.create({
   },
   slotDone: { borderColor: colors.success },
   slotFailed: { borderColor: colors.danger },
-  preview: { ...StyleSheet.absoluteFillObject },
+  preview: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
   slotOverlay: { alignItems: 'center', justifyContent: 'center' },
   slotOverlayUploading: {
     ...StyleSheet.absoluteFillObject,

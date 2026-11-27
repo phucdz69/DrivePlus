@@ -17,7 +17,7 @@ export default function HandoversPage() {
   const [activePhase, setActivePhase] = useState<string>('all')
   const [activeSource, setActiveSource] = useState<string>('all')
   const [isLoading, setIsLoading] = useState<boolean>(true)
-  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null)
+  const [selectedPhoto, setSelectedPhoto] = useState<{ url: string | null; path: string; label: string } | null>(null)
 
   const fetchHandovers = async () => {
     setIsLoading(true)
@@ -183,6 +183,17 @@ export default function HandoversPage() {
                     >
                       {isPickup ? 'Bàn giao lúc nhận xe' : 'Bàn giao lúc trả xe'}
                     </span>
+                    {h.service_label && (
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          h.service_label === 'Đăng kiểm hộ'
+                            ? 'bg-purple-100 text-purple-700'
+                            : 'bg-blue-100 text-blue-700'
+                        }`}
+                      >
+                        {h.service_label}
+                      </span>
+                    )}
                     <span className="text-[11px] font-mono text-slate-500">
                       #{h.reference_id.slice(0, 8)}
                     </span>
@@ -214,21 +225,38 @@ export default function HandoversPage() {
                   <div className="grid grid-cols-4 gap-2 pt-1">
                     {angles.map((ang, idx) => {
                       const path = h.photo_paths[idx]
+                      const url = h.photo_urls?.[idx] || null
                       return (
                         <div
                           key={ang}
-                          onClick={() => path && setSelectedPhoto(path)}
-                          className={`aspect-4/3 rounded-xl border flex flex-col items-center justify-center p-2 text-center cursor-pointer transition ${
+                          onClick={() => path && setSelectedPhoto({ url, path, label: ang })}
+                          className={`relative aspect-4/3 rounded-xl border overflow-hidden flex flex-col items-center justify-center text-center cursor-pointer transition ${
                             path
-                              ? 'bg-blue-50/50 border-blue-200 hover:bg-blue-100/60'
+                              ? 'bg-slate-100 border-blue-200 hover:border-blue-500'
                               : 'bg-slate-50 border-slate-200 text-slate-400'
                           }`}
                         >
-                          <IoCameraOutline className={`w-5 h-5 mb-1 ${path ? 'text-blue-600' : 'text-slate-300'}`} />
-                          <span className="text-[10px] font-bold truncate max-w-full block">{ang}</span>
-                          <span className="text-[9px] text-slate-400 truncate max-w-full block">
-                            {path ? 'Đã chụp' : 'Trống'}
-                          </span>
+                          {url ? (
+                            <>
+                              <img
+                                src={url}
+                                alt={ang}
+                                className="w-full h-full object-cover"
+                                loading="lazy"
+                              />
+                              <span className="absolute inset-x-0 bottom-0 bg-slate-900/65 text-white text-[10px] font-bold py-0.5 px-1 truncate">
+                                {ang}
+                              </span>
+                            </>
+                          ) : (
+                            <div className="p-2 flex flex-col items-center justify-center">
+                              <IoCameraOutline className={`w-5 h-5 mb-1 ${path ? 'text-blue-600' : 'text-slate-300'}`} />
+                              <span className="text-[10px] font-bold truncate max-w-full block">{ang}</span>
+                              <span className="text-[9px] text-slate-400 truncate max-w-full block">
+                                {path ? 'Chưa tải được ảnh' : 'Trống'}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       )
                     })}
@@ -262,10 +290,12 @@ export default function HandoversPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-2xl max-w-lg w-full p-4 space-y-3 shadow-2xl relative"
+            className="bg-white rounded-2xl max-w-2xl w-full p-4 space-y-3 shadow-2xl relative"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-              <span className="text-xs font-bold text-slate-800">Chi tiết ảnh bàn giao</span>
+              <span className="text-xs font-bold text-slate-800">
+                Chi tiết ảnh bàn giao — {selectedPhoto.label}
+              </span>
               <button
                 onClick={() => setSelectedPhoto(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-700 transition"
@@ -273,13 +303,27 @@ export default function HandoversPage() {
                 <IoClose className="w-5 h-5" />
               </button>
             </div>
-            <div className="aspect-4/3 bg-slate-900 rounded-xl flex items-center justify-center text-white p-6 text-center">
-              <div className="space-y-2">
-                <IoCameraOutline className="w-12 h-12 mx-auto text-blue-400" />
-                <p className="font-mono text-xs text-slate-300 break-all">{selectedPhoto}</p>
-                <p className="text-[11px] text-slate-400">Được lưu trữ an toàn trên Supabase Storage bucket `booking-proofs`</p>
+            {selectedPhoto.url ? (
+              <div className="bg-slate-950 rounded-xl overflow-hidden flex items-center justify-center">
+                <img
+                  src={selectedPhoto.url}
+                  alt={selectedPhoto.label}
+                  className="w-full max-h-[70vh] object-contain"
+                />
               </div>
-            </div>
+            ) : (
+              <div className="aspect-4/3 bg-slate-900 rounded-xl flex items-center justify-center text-white p-6 text-center">
+                <div className="space-y-2">
+                  <IoCameraOutline className="w-12 h-12 mx-auto text-blue-400" />
+                  <p className="text-xs text-amber-300">
+                    Không tạo được URL xem ảnh. Kiểm tra quyền Admin trên Supabase Storage bucket `booking-proofs`.
+                  </p>
+                </div>
+              </div>
+            )}
+            <p className="font-mono text-[11px] text-slate-500 break-all">
+              Đường dẫn: {selectedPhoto.path}
+            </p>
           </div>
         </div>
       )}

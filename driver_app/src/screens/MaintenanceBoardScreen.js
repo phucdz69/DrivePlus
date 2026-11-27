@@ -119,7 +119,9 @@ export default function MaintenanceBoardScreen() {
 
         <View style={styles.footer}>
           <Text style={styles.fee}>
-            {item.transport_fee != null ? `Phí nhận/giao: ${formatPrice(item.transport_fee)}` : 'Phí nhận/giao: chờ xác nhận'}
+            {(Number(item.repair_quote || 0) + Number(item.transport_fee || 0)) > 0
+              ? `Giá thương lượng: ${formatPrice(Number(item.repair_quote || 0) + Number(item.transport_fee || 0))}`
+              : 'Giá thương lượng sau khi nhận đơn'}
           </Text>
         </View>
 

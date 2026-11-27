@@ -161,4 +161,38 @@ on conflict (id) do update
       file_size_limit = 5242880,
       allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
 
+-- ============================================================================
+-- 5. Cập nhật advance_booking: không bắt buộc ảnh bàn giao xe đối với Thuê tài xế
+-- ============================================================================
+create or replace function public.advance_booking(p_booking_id uuid, p_next_status text)
+returns public.bookings
+language plpgsql security definer set search_path = public as $$
+declare
+  v_prev    text;
+  v_booking public.bookings;
+begin
+  v_prev := case p_next_status
+    when 'arrived' then 'accepted'
+    when 'in_progress' then 'arrived'
+    when 'completed' then 'in_progress'
+    else null end;
+  if v_prev is null then
+    raise exception 'INVALID_TRANSITION';
+  end if;
+
+  update public.bookings
+     set status       = p_next_status,
+         arrived_at   = case when p_next_status = 'arrived'     then now() else arrived_at end,
+         started_at   = case when p_next_status = 'in_progress' then now() else started_at end,
+         completed_at = case when p_next_status = 'completed'   then now() else completed_at end
+   where id = p_booking_id and driver_id = auth.uid() and status = v_prev
+   returning * into v_booking;
+
+  if v_booking.id is null then
+    raise exception 'STATE_CONFLICT';
+  end if;
+  return v_booking;
+end;
+$$;
+
 commit;

@@ -67,6 +67,20 @@ export const submitMaintenanceHandover = async (id, phase, paths, checklist) => 
   });
 };
 
+export const driverQuoteMaintenance = async (id, { transportFee, repairQuote, note }) => {
+  if (!supabase) return unavailable('Gửi báo giá thương lượng');
+  return withJob(
+    await supabase
+      .rpc('driver_quote_maintenance', {
+        p_id: id,
+        p_transport_fee: Number(transportFee || 0),
+        p_repair_quote: Number(repairQuote || 0),
+        p_note: note?.trim() || null,
+      })
+      .single(),
+  );
+};
+
 // Theo dõi đơn đang làm (khách hủy, đổi bước từ nơi khác). Trả về hàm hủy đăng ký.
 export const subscribeToMaintenance = (id, { onChange, onStatus }) => {
   if (!supabase || !id) return () => {};

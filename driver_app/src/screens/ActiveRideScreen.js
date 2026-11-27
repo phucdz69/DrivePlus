@@ -3,10 +3,9 @@ import { Linking, ScrollView, Text, TouchableOpacity, View, useWindowDimensions 
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuth } from '../context/AuthContext';
 import { useDriverSession } from '../context/DriverSessionContext';
 import { useDriverLocation } from '../hooks/useDriverLocation';
-import { PHASE, deriveNextAction } from '../state/rideMachine';
+import { PHASE } from '../state/rideMachine';
 import { getBookingContact } from '../services/bookingApi';
 import { getDirections } from '../services/goongService';
 import { getLastLocation } from '../services/locationTracking';
@@ -17,13 +16,11 @@ import { SERVICE_LABEL, STATUS_UI } from '../constants/bookingStatus';
 import NavigationName from '../constants/NavigationName';
 import DriverMap from '../components/driver/DriverMap';
 import SwipeActionButton from '../components/driver/SwipeActionButton';
-import HandoverModal from '../components/driver/HandoverModal';
 import CancelReasonModal from '../components/driver/CancelReasonModal';
 import TripSummarySheet from '../components/driver/TripSummarySheet';
 import ScreenHeader from '../components/ui/ScreenHeader';
 import StatusBadge from '../components/ui/StatusBadge';
 import FooterBar from '../components/ui/FooterBar';
-import PrimaryButton from '../components/ui/PrimaryButton';
 import Card from '../components/ui/Card';
 import { colors } from '../theme';
 import { styles } from './ActiveRideScreen.styles';
@@ -32,7 +29,6 @@ const CANCELLABLE = ['accepted', 'arrived'];
 
 export default function ActiveRideScreen() {
   const navigation = useNavigation();
-  const { user } = useAuth();
   const { height } = useWindowDimensions();
   const session = useDriverSession();
   const location = useDriverLocation();
@@ -41,7 +37,6 @@ export default function ActiveRideScreen() {
   const [contact, setContact] = useState(null);
   const [routeLine, setRouteLine] = useState(null);
   const [routeInfo, setRouteInfo] = useState(null);
-  const [handoverVisible, setHandoverVisible] = useState(false);
   const [cancelVisible, setCancelVisible] = useState(false);
 
   const bookingId = booking?.id ?? null;
@@ -119,7 +114,7 @@ export default function ActiveRideScreen() {
   const headerTitle = STATUS_UI[status]?.label ?? 'Chuyến đang chạy';
   const details = booking.details ?? {};
 
-  // Hành động tiếp theo theo quy trình từng chặng
+  // Hành động tiếp theo theo quy trình từng chặng (không yêu cầu bàn giao xe với Thuê tài xế)
   let customAction = null;
   if (!isCompleted) {
     if (status === 'accepted') {
@@ -129,20 +124,11 @@ export default function ActiveRideScreen() {
         onComplete: () => session.advance('arrived'),
       };
     } else if (status === 'arrived') {
-      if (booking.service_type === 'hire_driver') {
-        customAction = {
-          label: 'Chụp ảnh bàn giao xe',
-          requiresHandover: 'pickup',
-          nextStatus: 'in_progress',
-          onPress: () => setHandoverVisible(true),
-        };
-      } else {
-        customAction = {
-          label: 'Bắt đầu chuyến',
-          nextStatus: 'in_progress',
-          onComplete: () => session.advance('in_progress'),
-        };
-      }
+      customAction = {
+        label: 'Bắt đầu chuyến',
+        nextStatus: 'in_progress',
+        onComplete: () => session.advance('in_progress'),
+      };
     } else if (status === 'in_progress') {
       if (activeStop) {
         if (activeStop.status !== 'arrived') {
@@ -161,25 +147,14 @@ export default function ActiveRideScreen() {
           };
         }
       } else {
-        if (booking.service_type === 'hire_driver') {
-          customAction = {
-            label: 'Chụp ảnh trả xe',
-            requiresHandover: 'return',
-            nextStatus: 'completed',
-            onPress: () => setHandoverVisible(true),
-          };
-        } else {
-          customAction = {
-            label: 'Hoàn thành chuyến',
-            nextStatus: 'completed',
-            onComplete: () => session.advance('completed'),
-          };
-        }
+        customAction = {
+          label: 'Hoàn thành chuyến',
+          nextStatus: 'completed',
+          onComplete: () => session.advance('completed'),
+        };
       }
     }
   }
-
-  const next = customAction;
 
   const call = () => contact?.phone && Linking.openURL(`tel:${contact.phone}`);
   const message = () => contact?.phone && Linking.openURL(`sms:${contact.phone}`);
@@ -196,18 +171,6 @@ export default function ActiveRideScreen() {
         if (cancelError) notify('Chưa hủy được', getErrorMessage(cancelError));
       },
     });
-  };
-
-  const handleHandoverSubmitted = async () => {
-    setHandoverVisible(false);
-    const targetNext =
-      customAction?.nextStatus ?? (status === 'arrived' ? 'in_progress' : status === 'in_progress' ? 'completed' : null);
-    if (targetNext) {
-      const res = await session.advance(targetNext);
-      if (res?.error) {
-        notify('Chưa chuyển bước được', getErrorMessage(res.error, res.error?.message));
-      }
-    }
   };
 
   return (
@@ -350,24 +313,8 @@ export default function ActiveRideScreen() {
 
       {customAction && !isCompleted ? (
         <FooterBar>
-          {customAction.requiresHandover ? (
-            <PrimaryButton title={customAction.label} onPress={customAction.onPress} loading={isWorking} />
-          ) : (
-            <SwipeActionButton label={customAction.label} onComplete={customAction.onComplete} loading={isWorking} />
-          )}
+          <SwipeActionButton label={customAction.label} onComplete={customAction.onComplete} loading={isWorking} />
         </FooterBar>
-      ) : null}
-
-      {next?.requiresHandover ? (
-        <HandoverModal
-          key={`${bookingId}:${next.requiresHandover}`}
-          visible={handoverVisible}
-          phase={next.requiresHandover}
-          booking={booking}
-          userId={user?.id}
-          onClose={() => setHandoverVisible(false)}
-          onSubmitted={handleHandoverSubmitted}
-        />
       ) : null}
 
       <CancelReasonModal visible={cancelVisible} onSelect={handleCancelReason} onClose={() => setCancelVisible(false)} />

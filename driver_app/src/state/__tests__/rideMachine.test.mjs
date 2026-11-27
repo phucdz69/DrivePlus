@@ -90,7 +90,9 @@ test('hoàn thành rồi DISMISS_SUMMARY về IDLE', () => {
 test('deriveNextAction theo service_type', () => {
   assert.equal(deriveNextAction(booking('accepted')).nextStatus, 'arrived');
   assert.equal(deriveNextAction(booking('arrived')).requiresHandover, null);
-  assert.equal(deriveNextAction(booking('arrived', { service_type: 'hire_driver' })).requiresHandover, 'pickup');
-  assert.equal(deriveNextAction(booking('in_progress', { service_type: 'hire_driver' })).requiresHandover, 'return');
+  assert.equal(deriveNextAction(booking('arrived', { service_type: 'hire_driver' })).requiresHandover, null);
+  assert.equal(deriveNextAction(booking('arrived', { service_type: 'hire_driver' })).nextStatus, 'in_progress');
+  assert.equal(deriveNextAction(booking('in_progress', { service_type: 'hire_driver' })).requiresHandover, null);
+  assert.equal(deriveNextAction(booking('in_progress', { service_type: 'hire_driver' })).nextStatus, 'completed');
   assert.equal(deriveNextAction(booking('completed')), null);
 });

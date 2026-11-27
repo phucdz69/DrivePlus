@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -14,13 +14,14 @@ import NavigationName from '../constants/NavigationName';
 import { getMyBookings } from '../services/bookingService';
 import { getMyRatedBookingIds } from '../services/ratingService';
 import { getMyBookingDriver } from '../services/tripService';
+import { supabase } from '../services/supabaseClient';
 import CancelBookingModal from '../components/CancelBookingModal';
 import {
   approveMaintenanceQuote,
   cancelMaintenanceAppointment,
   getMyMaintenanceAppointments,
 } from '../services/maintenanceService';
-import { getMyPayments, formatPaymentLine } from '../services/walletService';
+import { getMyPayments, getMyWallet, formatPaymentLine } from '../services/walletService';
 import { styles } from './ActivityScreen.styles';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -68,21 +69,38 @@ const formatDriverLine = (d) => {
   return `Tài xế: ${parts.join(' • ')}`;
 };
 
+const DRIVER_STAGE_LABEL = {
+  accepted: 'Tài xế đã nhận đơn',
+  arrived: 'Tài xế đã đến nhận xe',
+  picked_up: 'Đang đưa xe tới cơ sở',
+  at_center: 'Xe đang ở cơ sở',
+  returning: 'Tài xế đang giao xe về cho bạn',
+  delivered: 'Tài xế đã giao trả xe',
+};
+
 const ActivityScreen = () => {
   const navigation = useNavigation();
   const [items, setItems] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [cancelModalBookingId, setCancelModalBookingId] = useState(null);
+  const [walletBalance, setWalletBalance] = useState(null);
+  const [quoteMethods, setQuoteMethods] = useState({}); // { [maintId]: 'cash' | 'wallet' }
+  const [approvingId, setApprovingId] = useState(null);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setErrorMsg('');
-    const [bookingsRes, maintenanceRes, ratingsRes, paymentsRes] = await Promise.all([
+    const [bookingsRes, maintenanceRes, ratingsRes, paymentsRes, walletRes] = await Promise.all([
       getMyBookings(),
       getMyMaintenanceAppointments(),
       getMyRatedBookingIds(),
       getMyPayments(),
+      getMyWallet(),
     ]);
+
+    if (!walletRes.error && walletRes.data != null) {
+      setWalletBalance(walletRes.data);
+    }
 
     const error = bookingsRes.error || maintenanceRes.error || ratingsRes.error || paymentsRes.error;
     if (error) {
@@ -140,6 +158,8 @@ const ActivityScreen = () => {
       // Yêu cầu cũ (làm theo gói giá cố định) không có thông tin xe
       const isLegacy = !m.vehicle_make && Boolean(m.package_name);
       const vehicle = `${m.vehicle_make ?? ''} ${m.vehicle_name ?? m.car_model ?? ''} • ${m.license_plate ?? ''}`.trim();
+      const hasQuote = m.repair_quote != null || m.transport_fee != null;
+      const negotiatedTotal = Number(m.repair_quote || 0) + Number(m.transport_fee || 0);
 
       return {
         key: `maint_${m.id}`,
@@ -147,18 +167,28 @@ const ActivityScreen = () => {
         kind: 'maintenance',
         title: m.service_type === 'inspection' ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe',
         status: m.status,
+        driverStage: m.driver_stage ?? null,
+        hasDriver: Boolean(m.driver_id),
         line: isLegacy
           ? `${m.package_name} • ${m.center_name}`
           : [vehicle, m.center_name].filter(Boolean).join(' • '),
         scheduledAt: m.scheduled_at,
         priceText: isLegacy
           ? `Chi phí gói cũ: ${formatPrice(m.total_price)}`
-          : m.transport_fee == null
-            ? 'Phí vận chuyển chờ xác nhận'
-            : `Phí vận chuyển: ${formatPrice(m.transport_fee)}`,
+          : hasQuote
+            ? `Giá thương lượng: ${formatPrice(negotiatedTotal)}`
+            : m.driver_id
+              ? 'Tài xế đã nhận • Đang báo giá'
+              : 'Chờ tài xế nhận & báo giá',
         createdAt: m.created_at,
-        canCancel: ['pending', 'quoted'].includes(m.status),
+        canCancel: ['pending', 'quoted'].includes(m.status) && (!m.driver_stage || ['accepted', 'arrived'].includes(m.driver_stage)),
+        transportFee: m.transport_fee,
         repairQuote: m.repair_quote,
+        negotiatedTotal,
+        hasQuote,
+        negotiatedNote: m.negotiated_note ?? null,
+        paymentMethod: m.payment_method || 'cash',
+        customerApprovedAt: m.customer_approved_at ?? null,
         payment: payment ?? null,
         paymentLine: m.status === 'completed' ? formatPaymentLine(payment) : null,
       };
@@ -170,13 +200,22 @@ const ActivityScreen = () => {
 
     setItems(merged);
     setIsLoading(false);
-  };
+  }, []);
 
-  // Tải lại mỗi khi màn hình được mở
+  // Tải lại mỗi khi màn hình được mở và đồng bộ Realtime khi tài xế báo giá / giao xe
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [])
+      if (!supabase) return undefined;
+      const channel = supabase
+        .channel(`activity_sync_${Math.random().toString(36).slice(2)}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'maintenance_appointments' }, () => load())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => load())
+        .subscribe();
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    }, [load])
   );
 
   const handleCancel = (item) => {
@@ -207,13 +246,29 @@ const ActivityScreen = () => {
   };
 
   const handleApproveQuote = (item) => {
-    const msg = `Bạn đồng ý với chi phí bảo dưỡng ${formatPrice(item.repairQuote)} và thanh toán trực tiếp cho cơ sở?`;
+    const selectedMethod = quoteMethods[item.id] || item.paymentMethod || 'cash';
+    const methodLabel = selectedMethod === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt';
+    const isDelivered = item.driverStage === 'delivered';
+    const msg = isDelivered
+      ? `Bạn đồng ý tổng chi phí ${formatPrice(item.negotiatedTotal)} và xác nhận đã nhận xe? Tiền sẽ được thanh toán ngay bằng ${methodLabel}.`
+      : `Bạn đồng ý tổng chi phí thương lượng ${formatPrice(item.negotiatedTotal)} thanh toán qua ${methodLabel}? (Khi nhận lại xe tiền sẽ tự động được xử lý).`;
+
     const doApprove = async () => {
-      const { error } = await approveMaintenanceQuote(item.id);
+      setApprovingId(item.id);
+      const { error } = await approveMaintenanceQuote(item.id, selectedMethod);
+      setApprovingId(null);
       if (error) {
-        if (Platform.OS === 'web') window.alert(error.message);
-        else Alert.alert('Không xác nhận được', error.message);
+        const errMsg = error.message || 'Không xác nhận được báo giá.';
+        if (Platform.OS === 'web') window.alert(errMsg);
+        else Alert.alert('Không xác nhận được', errMsg);
         return;
+      }
+      if (Platform.OS === 'web') {
+        window.alert(
+          isDelivered
+            ? `Đã xác nhận nhận xe và thanh toán ${formatPrice(item.negotiatedTotal)} (${methodLabel}).`
+            : `Đã đồng ý báo giá ${formatPrice(item.negotiatedTotal)} (${methodLabel}). Khi nhận lại xe tiền sẽ tự động trừ.`
+        );
       }
       load();
     };
@@ -223,7 +278,7 @@ const ActivityScreen = () => {
       return;
     }
 
-    Alert.alert('Xác nhận báo giá', msg, [
+    Alert.alert('Xác nhận báo giá thương lượng', msg, [
       { text: 'Để sau', style: 'cancel' },
       { text: 'Đồng ý', onPress: doApprove },
     ]);
@@ -259,6 +314,16 @@ const ActivityScreen = () => {
             Có {item.stopsCount} điểm dừng
           </Text>
         ) : null}
+        {isMaintenance && item.driverStage ? (
+          <Text style={{ fontSize: 12, color: '#2563EB', fontWeight: '600', marginTop: 2 }}>
+            {DRIVER_STAGE_LABEL[item.driverStage] || item.driverStage}
+          </Text>
+        ) : null}
+        {isMaintenance && item.hasQuote ? (
+          <Text style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
+            Nhận/giao: {formatPrice(Number(item.transportFee || 0))} • Dịch vụ: {formatPrice(Number(item.repairQuote || 0))} • {item.paymentMethod === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}
+          </Text>
+        ) : null}
         {item.driverLine ? (
           <Text style={styles.driverLine} numberOfLines={1}>
             {item.driverLine}
@@ -289,21 +354,69 @@ const ActivityScreen = () => {
 
         {isMaintenance && item.status === 'quoted' ? (
           <View style={styles.quoteBox}>
-            {item.repairQuote == null ? (
-              <Text style={styles.quoteText}>Cơ sở đang chuẩn bị báo giá.</Text>
+            {!item.hasQuote ? (
+              <Text style={styles.quoteText}>Tài xế / cơ sở đang chuẩn bị báo giá.</Text>
             ) : (
               <>
                 <Text style={styles.quoteText}>
-                  Báo giá bảo dưỡng: {formatPrice(item.repairQuote)}
+                  Tổng giá thương lượng: {formatPrice(item.negotiatedTotal)}
                 </Text>
                 <Text style={styles.quoteHint}>
-                  Chỉ xác nhận nếu bạn đồng ý. Khoản này thanh toán trực tiếp cho cơ sở.
+                  Phí nhận/giao: {formatPrice(Number(item.transportFee || 0))} + Chi phí cơ sở: {formatPrice(Number(item.repairQuote || 0))}
+                  {item.negotiatedNote ? `\nGhi chú: ${item.negotiatedNote}` : ''}
                 </Text>
+                <Text style={[styles.quoteHint, { marginTop: 6, fontWeight: '600', color: '#334155' }]}>
+                  Chọn hình thức thanh toán (tự động trừ sau khi nhận xe):
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, marginBottom: 8 }}>
+                  {[
+                    { key: 'cash', label: 'Tiền mặt', icon: 'cash-outline' },
+                    {
+                      key: 'wallet',
+                      label: walletBalance != null ? `Ví (${formatPrice(walletBalance)})` : 'Ví DrivePlus',
+                      icon: 'wallet-outline',
+                    },
+                  ].map((opt) => {
+                    const current = quoteMethods[item.id] || item.paymentMethod || 'cash';
+                    const active = current === opt.key;
+                    return (
+                      <TouchableOpacity
+                        key={opt.key}
+                        onPress={() => setQuoteMethods((prev) => ({ ...prev, [item.id]: opt.key }))}
+                        style={{
+                          flex: 1,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 5,
+                          paddingVertical: 8,
+                          paddingHorizontal: 8,
+                          borderRadius: 8,
+                          borderWidth: 1.5,
+                          borderColor: active ? '#2563EB' : '#CBD5E1',
+                          backgroundColor: active ? '#EFF6FF' : '#FFFFFF',
+                        }}
+                      >
+                        <Ionicons name={opt.icon} size={15} color={active ? '#2563EB' : '#64748B'} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: active ? '#2563EB' : '#475569' }}>
+                          {opt.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
                 <TouchableOpacity
-                  style={styles.approveButton}
+                  style={[styles.approveButton, approvingId === item.id && { opacity: 0.6 }]}
                   onPress={() => handleApproveQuote(item)}
+                  disabled={approvingId === item.id}
                 >
-                  <Text style={styles.approveText}>Đồng ý báo giá</Text>
+                  <Text style={styles.approveText}>
+                    {approvingId === item.id
+                      ? 'Đang xác nhận...'
+                      : item.driverStage === 'delivered'
+                        ? 'Đồng ý & Xác nhận nhận xe'
+                        : 'Đồng ý báo giá'}
+                  </Text>
                 </TouchableOpacity>
               </>
             )}

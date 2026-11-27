@@ -4,6 +4,7 @@ import {
   acceptMaintenance,
   advanceMaintenance,
   cancelMaintenanceJob,
+  driverQuoteMaintenance,
   getMyActiveMaintenance,
   subscribeToMaintenance,
 } from '../services/maintenanceApi';
@@ -110,12 +111,28 @@ export const MaintenanceProvider = ({ children }) => {
     [job, runExclusive],
   );
 
+  const sendQuote = useCallback(
+    ({ transportFee, repairQuote, note }) =>
+      runExclusive(async () => {
+        if (!job) return { error: new Error('Không tìm thấy đơn đang làm') };
+        const { data, error: quoteError } = await driverQuoteMaintenance(job.id, {
+          transportFee,
+          repairQuote,
+          note,
+        });
+        if (quoteError) return { error: quoteError };
+        if (data) setJob(data);
+        return { data, error: null };
+      }),
+    [job, runExclusive],
+  );
+
   const finish = useCallback(() => setJob(null), []);
   const clearError = useCallback(() => setError(null), []);
 
   const value = useMemo(
-    () => ({ job, busy, error, accept, advance, cancel, finish, refresh, clearError }),
-    [job, busy, error, accept, advance, cancel, finish, refresh, clearError],
+    () => ({ job, busy, error, accept, advance, cancel, sendQuote, finish, refresh, clearError }),
+    [job, busy, error, accept, advance, cancel, sendQuote, finish, refresh, clearError],
   );
 
   return <MaintenanceContext.Provider value={value}>{children}</MaintenanceContext.Provider>;

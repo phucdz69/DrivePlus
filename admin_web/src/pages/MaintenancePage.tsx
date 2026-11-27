@@ -218,6 +218,7 @@ export default function MaintenancePage() {
                 <th className="py-3 px-4">Phương tiện</th>
                 <th className="py-3 px-4">Cơ sở / Gara</th>
                 <th className="py-3 px-4">Tài xế phụ trách</th>
+                <th className="py-3 px-4">Giá thương lượng</th>
                 <th className="py-3 px-4">Tiến độ xe</th>
                 <th className="py-3 px-4 text-right">Chi tiết</th>
               </tr>
@@ -225,13 +226,15 @@ export default function MaintenancePage() {
             <tbody className="divide-y divide-slate-100">
               {appointments.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400 text-sm">
+                  <td colSpan={8} className="py-12 text-center text-slate-400 text-sm">
                     {isLoading ? 'Đang tải dữ liệu...' : 'Không có đơn bảo dưỡng/đăng kiểm nào.'}
                   </td>
                 </tr>
               ) : (
                 appointments.map((a) => {
                   const stage = getStageLabel(a.driver_stage)
+                  const totalQuoted = Number(a.repair_quote || 0) + Number(a.transport_fee || 0)
+                  const hasQuote = a.repair_quote != null || a.transport_fee != null
                   return (
                     <tr
                       key={a.id}
@@ -241,6 +244,27 @@ export default function MaintenancePage() {
                       }}
                       className="cursor-pointer hover:bg-slate-50/80 transition"
                     >
+                      <td className="py-3 px-4">
+                        {hasQuote ? (
+                          <div>
+                            <span className="font-extrabold text-blue-600 block">
+                              {formatPrice(totalQuoted)}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {a.customer_approved_at
+                                ? '✓ Khách đã duyệt'
+                                : a.status === 'quoted'
+                                  ? 'Chờ khách duyệt'
+                                  : 'Đã báo giá'}
+                              {' • '}
+                              {a.payment_method === 'wallet' ? 'Ví' : 'Tiền mặt'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">Chưa báo giá</span>
+                        )}
+                      </td>
+
                       <td className="py-3 px-4">
                         <span className="font-mono font-bold text-slate-900 block">
                           #{a.id.slice(0, 8)}
@@ -254,6 +278,27 @@ export default function MaintenancePage() {
                         >
                           {a.service_type === 'inspection' ? 'Đăng kiểm' : 'Bảo dưỡng'}
                         </span>
+                      </td>
+
+                      <td className="py-3 px-4">
+                        {hasQuote ? (
+                          <div>
+                            <span className="font-extrabold text-blue-600 block">
+                              {formatPrice(totalQuoted)}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {a.customer_approved_at
+                                ? '✓ Khách đã duyệt'
+                                : a.status === 'quoted'
+                                  ? 'Chờ khách duyệt'
+                                  : 'Đã báo giá'}
+                              {' • '}
+                              {a.payment_method === 'wallet' ? 'Ví' : 'Tiền mặt'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">Chưa báo giá</span>
+                        )}
                       </td>
 
                       <td className="py-3 px-4">
@@ -290,6 +335,27 @@ export default function MaintenancePage() {
                           </div>
                         ) : (
                           <span className="text-slate-400 italic">Chưa nhận đơn</span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-4">
+                        {hasQuote ? (
+                          <div>
+                            <span className="font-extrabold text-blue-600 block">
+                              {formatPrice(totalQuoted)}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {a.customer_approved_at
+                                ? '✓ Khách đã duyệt'
+                                : a.status === 'quoted'
+                                  ? 'Chờ khách duyệt'
+                                  : 'Đã báo giá'}
+                              {' • '}
+                              {a.payment_method === 'wallet' ? 'Ví' : 'Tiền mặt'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400 italic">Chưa báo giá</span>
                         )}
                       </td>
 
@@ -359,10 +425,37 @@ export default function MaintenancePage() {
                   <span className="font-semibold text-slate-500">Trạng thái hồ sơ:</span>
                   <span className="font-bold text-slate-900 uppercase">{selectedItem.status}</span>
                 </div>
-                {selectedItem.repair_quote != null && (
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-500">Báo giá cơ sở:</span>
-                    <span className="font-extrabold text-blue-600">{formatPrice(selectedItem.repair_quote)}</span>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-500">Phí nhận & giao xe:</span>
+                  <span className="font-bold text-slate-800">
+                    {selectedItem.transport_fee != null ? formatPrice(selectedItem.transport_fee) : 'Chưa báo'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-500">Chi phí sửa / đăng kiểm:</span>
+                  <span className="font-bold text-slate-800">
+                    {selectedItem.repair_quote != null ? formatPrice(selectedItem.repair_quote) : 'Chưa báo'}
+                  </span>
+                </div>
+                {(selectedItem.repair_quote != null || selectedItem.transport_fee != null) && (
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                    <span className="font-bold text-slate-700">Tổng giá thương lượng:</span>
+                    <span className="font-extrabold text-sm text-blue-600">
+                      {formatPrice(Number(selectedItem.repair_quote || 0) + Number(selectedItem.transport_fee || 0))}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-500">Thanh toán:</span>
+                  <span className="font-bold text-slate-900">
+                    {selectedItem.payment_method === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}
+                    {selectedItem.customer_approved_at ? ' (Khách đã đồng ý)' : ''}
+                  </span>
+                </div>
+                {selectedItem.negotiated_note && (
+                  <div className="pt-1 text-slate-600">
+                    <span className="font-semibold text-slate-500">Ghi chú báo giá: </span>
+                    {selectedItem.negotiated_note}
                   </div>
                 )}
               </div>

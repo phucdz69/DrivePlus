@@ -3,15 +3,43 @@ import { getSupabase } from '@/lib/supabase'
 export interface HandoverItem {
   id: string
   source: 'maintenance' | 'booking'
+  service_label?: string
   reference_id: string
   phase: 'pickup' | 'return'
   photo_paths: string[]
+  photo_urls: (string | null)[]
   checklist: Record<string, any>
   created_by: string
   created_at: string
   driver_name?: string
   driver_phone?: string
   vehicle_info?: string
+}
+
+async function createSignedUrlMap(
+  client: ReturnType<typeof getSupabase>,
+  paths: string[],
+): Promise<Record<string, string>> {
+  const uniquePaths = Array.from(new Set(paths.filter(Boolean)))
+  const urlMap: Record<string, string> = {}
+  if (uniquePaths.length === 0) return urlMap
+
+  // Chia batch tối đa 100 path/lần theo khuyến nghị của Supabase Storage
+  const chunkSize = 100
+  for (let i = 0; i < uniquePaths.length; i += chunkSize) {
+    const chunk = uniquePaths.slice(i, i + chunkSize)
+    const { data, error } = await client.storage.from('booking-proofs').createSignedUrls(chunk, 3600)
+    if (error) {
+      console.warn('Lỗi tạo signed URL ảnh bàn giao:', error.message)
+      continue
+    }
+    for (const item of data || []) {
+      if (item?.path && item?.signedUrl) {
+        urlMap[item.path] = item.signedUrl
+      }
+    }
+  }
+  return urlMap
 }
 
 export const listHandovers = async (filter?: {
@@ -83,7 +111,7 @@ export const listHandovers = async (filter?: {
     if (apptIds.length > 0) {
       const { data: aData } = await client
         .from('maintenance_appointments')
-        .select('id, car_model, license_plate')
+        .select('id, car_model, license_plate, service_type')
         .in('id', apptIds)
       ;(aData || []).forEach((a: any) => {
         apptMap[a.id] = a
@@ -101,17 +129,27 @@ export const listHandovers = async (filter?: {
       })
     }
 
+    // 4. Tạo Signed URL cho toàn bộ ảnh từ bucket private 'booking-proofs'
+    const allPaths = [
+      ...(mData || []).flatMap((m: any) => (Array.isArray(m.photo_paths) ? m.photo_paths : [])),
+      ...(bData || []).flatMap((b: any) => (Array.isArray(b.photo_paths) ? b.photo_paths : [])),
+    ]
+    const signedUrlMap = await createSignedUrlMap(client, allPaths)
+
     const list: HandoverItem[] = []
 
     for (const m of mData || []) {
       const p = profMap[m.created_by] || {}
       const a = apptMap[m.appointment_id] || {}
+      const paths = Array.isArray(m.photo_paths) ? m.photo_paths : []
       list.push({
         id: `m_${m.appointment_id}_${m.phase}`,
         source: 'maintenance',
+        service_label: a.service_type === 'inspection' ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe',
         reference_id: m.appointment_id,
         phase: m.phase,
-        photo_paths: Array.isArray(m.photo_paths) ? m.photo_paths : [],
+        photo_paths: paths,
+        photo_urls: paths.map((pt: string) => signedUrlMap[pt] || null),
         checklist: m.checklist || {},
         created_by: m.created_by,
         created_at: m.created_at,
@@ -124,12 +162,15 @@ export const listHandovers = async (filter?: {
     for (const b of bData || []) {
       const p = profMap[b.created_by] || {}
       const bk = bookMap[b.booking_id] || {}
+      const paths = Array.isArray(b.photo_paths) ? b.photo_paths : []
       list.push({
         id: `b_${b.booking_id}_${b.phase}`,
         source: 'booking',
+        service_label: bk.service_type === 'hire_driver' ? 'Thuê tài xế' : 'Chuyến xe',
         reference_id: b.booking_id,
         phase: b.phase,
-        photo_paths: Array.isArray(b.photo_paths) ? b.photo_paths : [],
+        photo_paths: paths,
+        photo_urls: paths.map((pt: string) => signedUrlMap[pt] || null),
         checklist: b.checklist || {},
         created_by: b.created_by,
         created_at: b.created_at,

@@ -23,6 +23,9 @@ export interface MaintenanceRow {
   pickup_longitude?: number | null
   transport_fee?: number | null
   repair_quote?: number | null
+  negotiated_note?: string | null
+  payment_method?: 'cash' | 'wallet' | string | null
+  customer_approved_at?: string | null
   scheduled_at: string
   note?: string | null
   driver_id?: string | null
