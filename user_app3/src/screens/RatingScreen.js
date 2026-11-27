@@ -17,13 +17,23 @@ import goHome from '../navigation/goHome';
 import { styles } from './RatingScreen.styles';
 
 const getErrorMessage = (error) => {
+  if (!error) return 'Không gửi được đánh giá. Vui lòng thử lại.';
   if (error.code === '23505') {
     return 'Chuyến đi này đã được đánh giá rồi.';
   }
   if (error.code === '42501') {
     return 'Chỉ có thể đánh giá chuyến đã hoàn thành của đúng tài xế.';
   }
-  return 'Không gửi được đánh giá. Vui lòng thử lại.';
+  return error.message || 'Không gửi được đánh giá. Vui lòng thử lại.';
+};
+
+const showAlert = (title, message, onOk) => {
+  if (Platform.OS === 'web') {
+    window.alert(message ? `${title}\n\n${message}` : title);
+    onOk?.();
+    return;
+  }
+  Alert.alert(title, message, onOk ? [{ text: 'Đóng', onPress: onOk }] : undefined);
 };
 
 export default function RatingScreen() {
@@ -33,14 +43,20 @@ export default function RatingScreen() {
   const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
 
   const handleSubmit = async () => {
+    setFeedbackError('');
     if (!bookingId || !driverId) {
-      Alert.alert('Thiếu thông tin', 'Không tìm thấy thông tin chuyến hoặc tài xế.');
+      const msg = 'Không tìm thấy thông tin chuyến hoặc tài xế.';
+      setFeedbackError(msg);
+      showAlert('Thiếu thông tin', msg);
       return;
     }
     if (rating < 1 || rating > 5) {
-      Alert.alert('Chọn số sao', 'Vui lòng chọn từ 1 đến 5 sao.');
+      const msg = 'Vui lòng chọn từ 1 đến 5 sao trước khi gửi.';
+      setFeedbackError(msg);
+      showAlert('Chọn số sao', msg);
       return;
     }
 
@@ -54,15 +70,17 @@ export default function RatingScreen() {
       });
 
       if (error) {
-        Alert.alert('Chưa gửi được', getErrorMessage(error));
+        const msg = getErrorMessage(error);
+        setFeedbackError(msg);
+        showAlert('Chưa gửi được', msg, error.code === '23505' ? () => goHome(navigation) : undefined);
         return;
       }
 
-      Alert.alert('Đã gửi đánh giá', 'Cảm ơn bạn đã chia sẻ trải nghiệm.', [
-        { text: 'Đóng', onPress: () => goHome(navigation) },
-      ]);
-    } catch {
-      Alert.alert('Chưa gửi được', 'Đã xảy ra lỗi kết nối. Vui lòng thử lại.');
+      showAlert('Đã gửi đánh giá', 'Cảm ơn bạn đã chia sẻ trải nghiệm.', () => goHome(navigation));
+    } catch (err) {
+      const msg = err?.message || 'Đã xảy ra lỗi kết nối. Vui lòng thử lại.';
+      setFeedbackError(msg);
+      showAlert('Chưa gửi được', msg);
     } finally {
       setIsSubmitting(false);
     }
@@ -104,8 +122,12 @@ export default function RatingScreen() {
               {[1, 2, 3, 4, 5].map((value) => (
                 <TouchableOpacity
                   key={value}
-                  onPress={() => setRating(value)}
+                  onPress={() => {
+                    setRating(value);
+                    setFeedbackError('');
+                  }}
                   disabled={isSubmitting}
+                  activeOpacity={0.7}
                   accessibilityRole="button"
                   accessibilityLabel={`${value} sao`}
                 >
@@ -117,6 +139,12 @@ export default function RatingScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+
+            {rating > 0 ? (
+              <Text style={{ fontSize: 13, fontWeight: '600', color: '#D97706', textAlign: 'center', marginBottom: 12 }}>
+                Bạn đã chọn {rating}/5 sao
+              </Text>
+            ) : null}
 
             <Text style={styles.label}>Nhận xét (không bắt buộc)</Text>
             <TextInput
@@ -130,6 +158,14 @@ export default function RatingScreen() {
               textAlignVertical="top"
               editable={!isSubmitting}
             />
+
+            {feedbackError ? (
+              <View style={{ backgroundColor: '#FEF2F2', borderRadius: 10, padding: 10, marginTop: 10 }}>
+                <Text style={{ fontSize: 12, color: '#DC2626', textAlign: 'center', fontWeight: '600' }}>
+                  {feedbackError}
+                </Text>
+              </View>
+            ) : null}
 
             <TouchableOpacity
               style={[styles.submitButton, isSubmitting && styles.submitButtonDisabled]}

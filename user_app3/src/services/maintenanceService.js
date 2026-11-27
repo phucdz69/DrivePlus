@@ -1,4 +1,29 @@
 import { supabase } from './supabaseClient';
+import { CENTERS } from '../data/maintenanceData';
+
+// Lấy danh sách cơ sở bảo dưỡng & đăng kiểm từ Supabase (fallback sang dữ liệu mẫu nếu DB chưa có bảng)
+export const getMaintenanceCenters = async () => {
+  try {
+    const { data, error } = await supabase
+      .from('maintenance_centers')
+      .select('id, name, address, city, service_scope, latitude, longitude, rating, is_propose')
+      .eq('is_active', true);
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      return {
+        data: data.map((c) => ({
+          ...c,
+          service_scope: Array.isArray(c.service_scope) ? c.service_scope : ['periodic', 'inspection'],
+          isPropose: Boolean(c.is_propose),
+        })),
+        error: null,
+      };
+    }
+  } catch {
+    // Fallback xuống CENTERS bên dưới
+  }
+  return { data: CENTERS, error: null };
+};
 
 // Tạo lịch bảo dưỡng (user_id và status do database tự xử lý theo RLS)
 export const createMaintenanceAppointment = (appointment) =>

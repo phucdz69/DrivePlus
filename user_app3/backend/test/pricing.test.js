@@ -290,3 +290,18 @@ test('calcFare: hỗ trợ xe máy (motorbike) với bậc giá riêng và stop_
   assert.equal(resStop.stopFeeTotal, 3000);
   assert.equal(resStop.fare, 55000);
 });
+
+test('calcHireFare: áp dụng giá sàn theo quãng đường để chuyến dài không bị rẻ bất thường', () => {
+  // 1 km, 0.5h -> vẫn tối thiểu 60.000đ
+  const res1km = calcHireFare(DEFAULT_HIRE_RULE, 0.5, [], new Date('2026-10-23T05:00:00Z'), 1);
+  assert.equal(res1km.fare, 60000);
+
+  // 40 km, 0.5h -> 60.000 + (40 - 2) * 12.000 = 516.000đ (tránh bị 60.000 / 40 = 1.500đ/km)
+  const res40km = calcHireFare(DEFAULT_HIRE_RULE, 0.5, [], new Date('2026-10-23T05:00:00Z'), 40);
+  assert.equal(res40km.distanceFloor, 516000);
+  assert.equal(res40km.fare, 516000);
+
+  // 10 km, 4h -> tiền giờ 480.000đ > sàn km 156.000đ -> giữ 480.000đ
+  const res4h = calcHireFare(DEFAULT_HIRE_RULE, 4, [], new Date('2026-10-23T05:00:00Z'), 10);
+  assert.equal(res4h.fare, 480000);
+});

@@ -362,11 +362,6 @@ export function bookingsRouter(goong, admin) {
           });
         }
 
-        const hireResult = calcHireFare(hireRule, parsedHours, pricingConfig.surges, scheduleTime);
-        estimatedPrice = hireResult.fare;
-        multiplier = hireResult.multiplier;
-        surgeNames = hireResult.surgeNames;
-
         if (goong?.direction) {
           try {
             const d = await goong.direction(`${pickupLat},${pickupLng}`, `${dropoffLat},${dropoffLng}`);
@@ -378,9 +373,18 @@ export function bookingsRouter(goong, admin) {
               }
             }
           } catch {
-            // Quãng đường Goong là tùy chọn đối với thuê tài xế
+            // Sẽ dự phòng bằng ước lượng Haversine bên dưới nếu Goong lỗi
           }
         }
+        if (distanceKm == null && isValidVietnamCoord(pickupLat, pickupLng) && isValidVietnamCoord(dropoffLat, dropoffLng)) {
+          const straightKm = haversineKm(pickupLat, pickupLng, dropoffLat, dropoffLng);
+          if (straightKm > 0) distanceKm = Math.round(straightKm * 1.25 * 10) / 10;
+        }
+
+        const hireResult = calcHireFare(hireRule, parsedHours, pricingConfig.surges, scheduleTime, distanceKm);
+        estimatedPrice = hireResult.fare;
+        multiplier = hireResult.multiplier;
+        surgeNames = hireResult.surgeNames;
       } else {
         // car hoặc airport
         const scheduledAt = req.body?.scheduled_at || req.body?.startAt;
@@ -485,6 +489,11 @@ export function bookingsRouter(goong, admin) {
       // 7. Tạo bản ghi booking (user_id lấy từ token req.user.id, status luôn 'pending')
       const stopsCount = cleanStops.length;
 
+      const preferredDriverId =
+        typeof req.body?.preferred_driver_id === 'string' && req.body.preferred_driver_id.trim()
+          ? req.body.preferred_driver_id.trim()
+          : null;
+
       const bookingRow = {
         user_id: req.user.id,
         service_type: serviceType,
@@ -505,6 +514,7 @@ export function bookingsRouter(goong, admin) {
         promo_code: typeof req.body?.promo_code === 'string' ? req.body.promo_code.trim() : null,
         stops: cleanStops,
         details,
+        ...(preferredDriverId ? { preferred_driver_id: preferredDriverId } : {}),
       };
 
       // 8. Ghi vào database bằng client admin (service role), user_id lấy từ token req.user.id
@@ -698,10 +708,10 @@ export function bookingsRouter(goong, admin) {
     }
   });
 
-  // Báo giá thuê tài xế theo giờ
+  // Báo giá thuê tài xế theo giờ (kết hợp sàn tối thiểu theo quãng đường nếu có)
   r.post('/quote-hire', async (req, res) => {
     try {
-      const { hours, startAt } = req.body ?? {};
+      const { hours, startAt, pickup, dropoff, distanceKm: bodyDistanceKm } = req.body ?? {};
 
       const parsedHours = Number(hours);
       if (hours == null || isNaN(parsedHours) || parsedHours <= 0) {
@@ -735,10 +745,45 @@ export function bookingsRouter(goong, admin) {
         });
       }
 
-      const result = calcHireFare(rule, parsedHours, pricingConfig.surges, startTime);
+      let distanceKm = typeof bodyDistanceKm === 'number' && !isNaN(bodyDistanceKm) && bodyDistanceKm > 0
+        ? bodyDistanceKm
+        : null;
+      let durationMin = null;
+
+      if (
+        pickup?.lat != null &&
+        pickup?.lng != null &&
+        dropoff?.lat != null &&
+        dropoff?.lng != null
+      ) {
+        if (goong?.direction) {
+          try {
+            const d = await goong.direction(`${pickup.lat},${pickup.lng}`, `${dropoff.lat},${dropoff.lng}`);
+            const leg = d?.routes?.[0]?.legs?.[0];
+            if (leg && typeof leg.distance?.value === 'number') {
+              distanceKm = leg.distance.value / 1000;
+              if (leg.duration?.value != null) {
+                durationMin = Math.ceil(leg.duration.value / 60);
+              }
+            }
+          } catch {
+            // Giữ fallback bên dưới
+          }
+        }
+        if (distanceKm == null) {
+          const straightKm = haversineKm(Number(pickup.lat), Number(pickup.lng), Number(dropoff.lat), Number(dropoff.lng));
+          if (straightKm > 0) distanceKm = Math.round(straightKm * 1.25 * 10) / 10;
+        }
+      }
+
+      const result = calcHireFare(rule, parsedHours, pricingConfig.surges, startTime, distanceKm);
 
       return res.json({
         hours: result.hours,
+        distanceKm,
+        durationMin,
+        timeFare: result.timeFare,
+        distanceFloor: result.distanceFloor,
         baseFare: result.baseFare,
         multiplier: result.multiplier,
         surgeNames: result.surgeNames,

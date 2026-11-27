@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Modal, Platform, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import PrimaryButton from '../ui/PrimaryButton';
 import AppInput from '../ui/AppInput';
@@ -11,7 +11,7 @@ import {
   handoverReducer,
   initialHandoverState,
 } from '../../state/handoverReducer';
-import { captureHandoverPhoto, uploadHandoverPhoto } from '../../services/storageApi';
+import { captureHandoverPhoto, pickHandoverPhoto, uploadHandoverPhoto } from '../../services/storageApi';
 import { submitHandover } from '../../services/bookingApi';
 import { getErrorMessage } from '../../utils/errors';
 import { notify } from '../../utils/notify';
@@ -93,24 +93,60 @@ export default function HandoverModal({
     [booking.id, enqueue, phase, userId],
   );
 
-  const handleCapture = async (angle) => {
-    const { data, error } = await captureHandoverPhoto();
+  const handleAcquirePhoto = async (angle, mode = 'pick') => {
+    const picker = mode === 'camera' ? captureHandoverPhoto : pickHandoverPhoto;
+    const { data, error } = await picker();
     if (error) {
-      notify('Không chụp được ảnh', error.message);
+      notify(mode === 'camera' ? 'Không chụp được ảnh' : 'Không chọn được ảnh', error.message);
       return;
     }
-    if (!data) return;
+    if (!data?.uri) return;
     attemptRef.current += 1;
     const attemptId = attemptRef.current;
     dispatch({ type: 'CAPTURED', angle, uri: data.uri, attemptId });
     enqueueUpload(angle, data.uri, attemptId);
   };
 
+  const handleSlotPress = (angle) => {
+    const photo = state.photos[angle];
+    if (photo.status === 'uploading') return;
+
+    if (Platform.OS === 'web') {
+      if (photo.status === 'failed') {
+        handleRetry(angle);
+      } else {
+        handleAcquirePhoto(angle, 'pick');
+      }
+      return;
+    }
+
+    if (photo.status === 'failed') {
+      Alert.alert(ANGLE_LABEL[angle], photo.error || 'Tải ảnh thất bại. Bạn muốn làm gì?', [
+        { text: 'Thử tải lại', onPress: () => handleRetry(angle) },
+        { text: 'Chụp lại', onPress: () => handleAcquirePhoto(angle, 'camera') },
+        { text: 'Chọn từ thư viện', onPress: () => handleAcquirePhoto(angle, 'pick') },
+        { text: 'Hủy', style: 'cancel' },
+      ]);
+      return;
+    }
+
+    Alert.alert(`Ảnh ${ANGLE_LABEL[angle]}`, 'Chọn nguồn ảnh bàn giao xe', [
+      { text: 'Chụp ảnh (Camera)', onPress: () => handleAcquirePhoto(angle, 'camera') },
+      { text: 'Chọn ảnh từ thư viện', onPress: () => handleAcquirePhoto(angle, 'pick') },
+      { text: 'Đóng', style: 'cancel' },
+    ]);
+  };
+
   const handleRetry = (angle) => {
+    const uri = stateRef.current.photos[angle]?.uri;
+    if (!uri) {
+      handleAcquirePhoto(angle, 'pick');
+      return;
+    }
     attemptRef.current += 1;
     const attemptId = attemptRef.current;
     dispatch({ type: 'RETRY', angle, attemptId });
-    enqueueUpload(angle, stateRef.current.photos[angle].uri, attemptId);
+    enqueueUpload(angle, uri, attemptId);
   };
 
   const handleSubmit = async () => {
@@ -137,6 +173,9 @@ export default function HandoverModal({
   const ready = canSubmitHandover(state);
   const uploadedCount = ANGLES.filter((angle) => state.photos[angle].status === 'uploaded').length;
   const failedCount = ANGLES.filter((angle) => state.photos[angle].status === 'failed').length;
+  const failedMessages = ANGLES
+    .map((angle) => state.photos[angle].error)
+    .filter(Boolean);
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -150,7 +189,9 @@ export default function HandoverModal({
         </View>
 
         <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.hint}>Chụp đủ 4 góc xe bằng camera. Ảnh được nén và tải lên ngay.</Text>
+          <Text style={styles.hint}>
+            Chụp bằng camera hoặc chọn sẵn ảnh từ thiết bị/thư viện cho đủ 4 góc xe. Ảnh được tự động chuyển sang JPEG và tải lên.
+          </Text>
 
           <View style={styles.grid}>
             {ANGLES.map((angle) => {
@@ -159,9 +200,10 @@ export default function HandoverModal({
                 <TouchableOpacity
                   key={angle}
                   style={[styles.slot, photo.status === 'uploaded' && styles.slotDone, photo.status === 'failed' && styles.slotFailed]}
-                  onPress={() => (photo.status === 'failed' ? handleRetry(angle) : handleCapture(angle))}
+                  onPress={() => handleSlotPress(angle)}
+                  activeOpacity={0.85}
                   accessibilityRole="button"
-                  accessibilityLabel={`${ANGLE_LABEL[angle]}. ${photo.status === 'failed' ? 'Tải lỗi, nhấn để thử lại' : 'Nhấn để chụp'}`}
+                  accessibilityLabel={`${ANGLE_LABEL[angle]}. ${photo.status === 'failed' ? 'Tải lỗi, nhấn để thử lại' : 'Nhấn để chọn hoặc chụp ảnh'}`}
                 >
                   {photo.uri ? <Image source={{ uri: photo.uri }} style={styles.preview} /> : null}
                   <View
@@ -172,14 +214,74 @@ export default function HandoverModal({
                     ]}
                   >
                     {photo.status === 'uploading' && <ActivityIndicator color={colors.white} />}
-                    {photo.status === 'uploaded' && <Ionicons name="checkmark-circle" size={28} color={colors.success} />}
+                    {photo.status === 'uploaded' && (
+                      <View style={styles.uploadedBadges}>
+                        <Ionicons name="checkmark-circle" size={28} color={colors.success} />
+                        <TouchableOpacity
+                          style={styles.changePhotoBtn}
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            handleAcquirePhoto(angle, 'pick');
+                          }}
+                        >
+                          <Text style={styles.changePhotoText}>Đổi ảnh</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                     {photo.status === 'failed' && (
                       <>
-                        <Ionicons name="refresh" size={24} color={colors.white} />
+                        <Ionicons name="refresh" size={22} color={colors.white} />
                         <Text style={styles.retryText}>Lỗi tải • Nhấn thử lại</Text>
+                        <TouchableOpacity
+                          style={styles.repickBtn}
+                          onPress={(e) => {
+                            e?.stopPropagation?.();
+                            handleAcquirePhoto(angle, 'pick');
+                          }}
+                        >
+                          <Text style={styles.repickText}>Chọn ảnh khác</Text>
+                        </TouchableOpacity>
                       </>
                     )}
-                    {photo.status === 'empty' && <Ionicons name="camera-outline" size={28} color={colors.slate400} />}
+                    {photo.status === 'empty' && (
+                      <View style={styles.emptyActions}>
+                        {Platform.OS === 'web' ? (
+                          <TouchableOpacity
+                            style={styles.pickBtn}
+                            onPress={(e) => {
+                              e?.stopPropagation?.();
+                              handleAcquirePhoto(angle, 'pick');
+                            }}
+                          >
+                            <Ionicons name="images-outline" size={20} color={colors.velocityBlue} />
+                            <Text style={styles.pickBtnText}>Chọn ảnh</Text>
+                          </TouchableOpacity>
+                        ) : (
+                          <>
+                            <TouchableOpacity
+                              style={styles.pickBtn}
+                              onPress={(e) => {
+                                e?.stopPropagation?.();
+                                handleAcquirePhoto(angle, 'camera');
+                              }}
+                            >
+                              <Ionicons name="camera-outline" size={16} color={colors.velocityBlue} />
+                              <Text style={styles.pickBtnText}>Chụp</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={styles.pickBtn}
+                              onPress={(e) => {
+                                e?.stopPropagation?.();
+                                handleAcquirePhoto(angle, 'pick');
+                              }}
+                            >
+                              <Ionicons name="images-outline" size={16} color={colors.velocityBlue} />
+                              <Text style={styles.pickBtnText}>Thư viện</Text>
+                            </TouchableOpacity>
+                          </>
+                        )}
+                      </View>
+                    )}
                   </View>
                   <Text style={styles.slotLabel}>{ANGLE_LABEL[angle]}</Text>
                 </TouchableOpacity>
@@ -187,8 +289,13 @@ export default function HandoverModal({
             })}
           </View>
           <Text style={styles.uploadStatusText}>
-            Đã tải lên {uploadedCount}/4 ảnh{failedCount > 0 ? ` • ${failedCount} ảnh tải lỗi, chạm vào ảnh lỗi để thử lại` : ''}
+            Đã tải lên {uploadedCount}/4 ảnh{failedCount > 0 ? ` • ${failedCount} ảnh tải lỗi` : ''}
           </Text>
+          {failedMessages.length > 0 ? (
+            <Text style={styles.errorDetailText}>
+              Chi tiết lỗi: {failedMessages[0]}
+            </Text>
+          ) : null}
 
           <Text style={styles.sectionTitle}>Tình trạng xe</Text>
           <TouchableOpacity
@@ -234,7 +341,7 @@ export default function HandoverModal({
 
         <FooterBar>
           <PrimaryButton
-            title="Xác nhận bàn giao"
+            title={ready ? 'Xác nhận bàn giao' : `Cần tải đủ 4 ảnh (${uploadedCount}/4)`}
             onPress={handleSubmit}
             disabled={!ready}
             loading={submitting}

@@ -6,6 +6,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Alert,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -184,42 +185,48 @@ const ActivityScreen = () => {
       return;
     }
 
+    const doCancel = async () => {
+      const { error } = await cancelMaintenanceAppointment(item.id);
+      if (error) {
+        const msg = 'Mục này có thể đã được xác nhận hoặc đã đổi trạng thái.';
+        if (Platform.OS === 'web') window.alert(msg);
+        else Alert.alert('Không hủy được', msg);
+      }
+      load();
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm('Bạn có chắc muốn hủy mục này?')) doCancel();
+      return;
+    }
+
     Alert.alert('Hủy', 'Bạn có chắc muốn hủy mục này?', [
       { text: 'Không', style: 'cancel' },
-      {
-        text: 'Hủy mục này',
-        style: 'destructive',
-        onPress: async () => {
-          const { error } = await cancelMaintenanceAppointment(item.id);
-
-          if (error) {
-            Alert.alert('Không hủy được', 'Mục này có thể đã được xác nhận hoặc đã đổi trạng thái.');
-          }
-          load();
-        },
-      },
+      { text: 'Hủy mục này', style: 'destructive', onPress: doCancel },
     ]);
   };
 
   const handleApproveQuote = (item) => {
-    Alert.alert(
-      'Xác nhận báo giá',
-      `Bạn đồng ý với chi phí bảo dưỡng ${formatPrice(item.repairQuote)} và thanh toán trực tiếp cho cơ sở?`,
-      [
-        { text: 'Để sau', style: 'cancel' },
-        {
-          text: 'Đồng ý',
-          onPress: async () => {
-            const { error } = await approveMaintenanceQuote(item.id);
-            if (error) {
-              Alert.alert('Không xác nhận được', error.message);
-              return;
-            }
-            load();
-          },
-        },
-      ]
-    );
+    const msg = `Bạn đồng ý với chi phí bảo dưỡng ${formatPrice(item.repairQuote)} và thanh toán trực tiếp cho cơ sở?`;
+    const doApprove = async () => {
+      const { error } = await approveMaintenanceQuote(item.id);
+      if (error) {
+        if (Platform.OS === 'web') window.alert(error.message);
+        else Alert.alert('Không xác nhận được', error.message);
+        return;
+      }
+      load();
+    };
+
+    if (Platform.OS === 'web') {
+      if (window.confirm(msg)) doApprove();
+      return;
+    }
+
+    Alert.alert('Xác nhận báo giá', msg, [
+      { text: 'Để sau', style: 'cancel' },
+      { text: 'Đồng ý', onPress: doApprove },
+    ]);
   };
 
   const handleRateDriver = (item) => {

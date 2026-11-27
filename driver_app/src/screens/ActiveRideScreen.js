@@ -203,7 +203,10 @@ export default function ActiveRideScreen() {
     const targetNext =
       customAction?.nextStatus ?? (status === 'arrived' ? 'in_progress' : status === 'in_progress' ? 'completed' : null);
     if (targetNext) {
-      await session.advance(targetNext);
+      const res = await session.advance(targetNext);
+      if (res?.error) {
+        notify('Chưa chuyển bước được', getErrorMessage(res.error, res.error?.message));
+      }
     }
   };
 

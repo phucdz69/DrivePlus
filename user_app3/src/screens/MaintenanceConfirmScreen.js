@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -55,9 +56,18 @@ export default function MaintenanceConfirmScreen() {
   ];
   const hasRequiredParams = requiredParams.every(Boolean);
 
+  const showAlert = (title, message, onOk) => {
+    if (Platform.OS === 'web') {
+      window.alert(message ? `${title}\n\n${message}` : title);
+      onOk?.();
+      return;
+    }
+    Alert.alert(title, message, onOk ? [{ text: 'OK', onPress: onOk }] : undefined);
+  };
+
   const handleConfirm = async () => {
     if (!hasRequiredParams) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng quay lại kiểm tra thông tin yêu cầu bảo dưỡng.');
+      showAlert('Thiếu thông tin', 'Vui lòng quay lại kiểm tra thông tin yêu cầu bảo dưỡng.');
       return;
     }
 
@@ -99,21 +109,20 @@ export default function MaintenanceConfirmScreen() {
           error.message?.includes('INSUFFICIENT_WALLET_BALANCE') ||
           error.details?.includes('INSUFFICIENT_WALLET_BALANCE');
 
-        Alert.alert(
+        showAlert(
           isInsufficient ? 'Số dư ví không đủ' : 'Gửi yêu cầu thất bại',
           error.message || 'Có lỗi xảy ra khi gửi yêu cầu bảo dưỡng.'
         );
         return;
       }
 
-      Alert.alert('Đã gửi yêu cầu', 'DrivePlus sẽ xác nhận phí nhận và giao xe với bạn.', [
-        {
-          text: 'OK',
-          onPress: () => goHome(navigation),
-        },
-      ]);
+      showAlert(
+        'Đã gửi yêu cầu',
+        'DrivePlus sẽ xác nhận phí nhận và giao xe với bạn.',
+        () => goHome(navigation)
+      );
     } catch (error) {
-      Alert.alert('Không thể gửi yêu cầu', error.message || 'Vui lòng thử lại sau.');
+      showAlert('Không thể gửi yêu cầu', error.message || 'Vui lòng thử lại sau.');
     } finally {
       setIsLoading(false);
     }

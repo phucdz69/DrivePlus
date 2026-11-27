@@ -59,6 +59,9 @@ export const DEFAULT_HIRE_RULE = {
   per_hour: 120000,
   min_hours: 0.5,
   extra_step_minutes: 30,
+  base_km: 2,
+  base_distance_price: 60000,
+  per_km: 12000,
   rounding: 1000,
   is_active: true,
 };
@@ -253,15 +256,17 @@ export function calcFare(rules, distanceKm, surges = [], now = new Date(), carTy
 }
 
 /**
- * Hàm thuần tính giá cước thuê tài xế theo giờ.
+ * Hàm thuần tính giá cước thuê tài xế theo giờ kết hợp sàn tối thiểu theo quãng đường.
+ * Tránh trường hợp khách thuê 0.5h nhưng đi đường dài dẫn đến đơn giá/km quá thấp (~1.500đ/km).
  *
- * @param {object} rule Quy tắc giá thuê (min_hours, per_hour, extra_step_minutes, rounding)
+ * @param {object} rule Quy tắc giá thuê (min_hours, per_hour, extra_step_minutes, rounding, base_km, base_distance_price, per_km)
  * @param {number} hours Số giờ thuê (số dương)
  * @param {Array} [surges=[]] Danh sách phụ phí
  * @param {Date|string|number} [now=new Date()] Thời điểm bắt đầu thuê (múi giờ Asia/Ho_Chi_Minh)
- * @returns {{ hours: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number }}
+ * @param {number|null} [distanceKm=null] Quãng đường chuyến đi (km) để áp dụng giá sàn theo km
+ * @returns {{ hours: number, timeFare: number, distanceFloor: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number }}
  */
-export function calcHireFare(rule, hours, surges = [], now = new Date()) {
+export function calcHireFare(rule, hours, surges = [], now = new Date(), distanceKm = null) {
   if (typeof hours !== 'number' || isNaN(hours) || hours <= 0) {
     throw new Error('Số giờ thuê không hợp lệ');
   }
@@ -293,8 +298,16 @@ export function calcHireFare(rule, hours, surges = [], now = new Date()) {
 
   const chargedHours = hours;
 
-  // 2. Giá gốc
-  const baseFare = Math.round(chargedHours * perHour);
+  // 2. Giá theo giờ & giá sàn theo quãng đường (lấy mức cao hơn)
+  const timeFare = Math.round(chargedHours * perHour);
+  let distanceFloor = 0;
+  if (typeof distanceKm === 'number' && !isNaN(distanceKm) && distanceKm > 0) {
+    const baseKm = Number(rule.base_km ?? DEFAULT_HIRE_RULE.base_km ?? 2);
+    const baseDistancePrice = Number(rule.base_distance_price ?? DEFAULT_HIRE_RULE.base_distance_price ?? 60000);
+    const perKm = Number(rule.per_km ?? DEFAULT_HIRE_RULE.per_km ?? 12000);
+    distanceFloor = Math.round(baseDistancePrice + Math.max(0, distanceKm - baseKm) * perKm);
+  }
+  const baseFare = Math.max(timeFare, distanceFloor);
 
   // 3. Hệ số surge lớn nhất tại thời điểm bắt đầu thuê
   const activeSurges = (surges || []).filter((s) => isSurgeActive(s, now));
@@ -311,6 +324,8 @@ export function calcHireFare(rule, hours, surges = [], now = new Date()) {
 
   return {
     hours: chargedHours,
+    timeFare,
+    distanceFloor,
     baseFare,
     multiplier,
     surgeNames,

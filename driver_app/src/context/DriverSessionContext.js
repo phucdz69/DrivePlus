@@ -244,19 +244,24 @@ export const DriverSessionProvider = ({ children }) => {
   const advance = useCallback(
     async (nextStatus) => {
       const { phase, booking } = stateRef.current;
-      if (advancingRef.current || phase !== PHASE.ON_TRIP || !booking) return;
+      if (advancingRef.current || phase !== PHASE.ON_TRIP || !booking) {
+        return { data: null, error: null, skipped: true };
+      }
       advancingRef.current = true;
       dispatch({ type: 'ADVANCE' });
       try {
         const { data, error } = await advanceBooking(booking.id, nextStatus);
         if (!error) {
           dispatch({ type: 'ADVANCE_OK', booking: { ...booking, ...normalizeBooking(data) } });
-        } else if (getErrorCode(error) === 'STATE_CONFLICT') {
+          return { data, error: null };
+        }
+        if (getErrorCode(error) === 'STATE_CONFLICT') {
           dispatch({ type: 'CONFLICT' });
           await reconcile();
-        } else {
-          dispatch({ type: 'ADVANCE_FAIL', error: getErrorCode(error) ?? error.message });
+          return { data: null, error };
         }
+        dispatch({ type: 'ADVANCE_FAIL', error: getErrorCode(error) ?? error.message });
+        return { data: null, error };
       } finally {
         advancingRef.current = false;
       }

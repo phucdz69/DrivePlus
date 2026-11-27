@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
+  Image,
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
@@ -23,6 +24,7 @@ import {
   isBookingCancelledByUser,
   clearBookingCancelledByUser,
 } from '../services/bookingService';
+import { getMyRatedBookingIds } from '../services/ratingService';
 import { getDirections } from '../services/goongService';
 import goHome from '../navigation/goHome';
 import { styles } from './TripTrackingScreen.styles';
@@ -110,6 +112,8 @@ const TripTrackingScreen = () => {
   const [driver, setDriver] = useState(null);
   const [etaInfo, setEtaInfo] = useState(null); // { minutes, distanceKm, polyline, isEstimate }
   const [pendingElapsedSec, setPendingElapsedSec] = useState(0);
+  const [handovers, setHandovers] = useState([]); // [{ phase, checklist, urls }]
+  const [hasRated, setHasRated] = useState(false);
   const [isLoadingInitial, setIsLoadingInitial] = useState(true);
   const [isReconnecting, setIsReconnecting] = useState(false);
   const [showRequeuedBanner, setShowRequeuedBanner] = useState(false);
@@ -293,6 +297,42 @@ const TripTrackingScreen = () => {
       } else if (newStatus === 'completed' || newStatus === 'cancelled' || !bData.driver_id) {
         // Khi chuyến kết thúc hoặc hủy, xoá dữ liệu vị trí tài xế
         setDriver(null);
+      }
+
+      if (newStatus === 'completed') {
+        getMyRatedBookingIds().then(({ data: ratedIds }) => {
+          if (Array.isArray(ratedIds)) {
+            setHasRated(ratedIds.includes(bookingId));
+          }
+        }).catch(() => {});
+      }
+
+      if (['in_progress', 'completed'].includes(newStatus)) {
+        supabase
+          .from('booking_handovers')
+          .select('phase, photo_paths, checklist, created_at')
+          .eq('booking_id', bookingId)
+          .order('created_at', { ascending: true })
+          .then(async ({ data: rows }) => {
+            if (!Array.isArray(rows) || rows.length === 0) return;
+            const enriched = await Promise.all(
+              rows.map(async (row) => {
+                const paths = Array.isArray(row.photo_paths) ? row.photo_paths : [];
+                let urls = [];
+                if (paths.length > 0) {
+                  const { data: signed } = await supabase.storage
+                    .from('booking-proofs')
+                    .createSignedUrls(paths, 3600);
+                  urls = Array.isArray(signed)
+                    ? signed.map((s) => s?.signedUrl).filter(Boolean)
+                    : [];
+                }
+                return { ...row, urls };
+              })
+            );
+            setHandovers(enriched);
+          })
+          .catch(() => {});
       }
     } catch {
       setIsReconnecting(true);
@@ -846,6 +886,37 @@ const TripTrackingScreen = () => {
           </View>
         )}
 
+        {/* Ảnh bàn giao xe từ tài xế (Thuê tài xế) */}
+        {handovers.length > 0 && (
+          <View style={[styles.statusCard, { marginTop: 12 }]}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: '#64748B', marginBottom: 10 }}>
+              BIÊN BẢN BÀN GIAO XE ({handovers.length} GIAI ĐOẠN)
+            </Text>
+            {handovers.map((h) => (
+              <View key={h.phase} style={{ marginBottom: 12 }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: '#1E293B', marginBottom: 4 }}>
+                  {h.phase === 'pickup' ? '1. Lúc nhận xe' : '2. Lúc trả xe'}
+                </Text>
+                <Text style={{ fontSize: 12, color: '#64748B', marginBottom: 8 }}>
+                  Nhiên liệu: {h.checklist?.fuel_level_percent ?? '--'}% • Trầy xước: {h.checklist?.paint_scratch ? 'Có' : 'Không'}
+                  {h.checklist?.note ? ` • Ghi chú: ${h.checklist.note}` : ''}
+                </Text>
+                {h.urls?.length > 0 ? (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    {h.urls.map((u, idx) => (
+                      <Image
+                        key={`${h.phase}_${idx}`}
+                        source={{ uri: u }}
+                        style={{ width: 70, height: 54, borderRadius: 8, backgroundColor: '#E2E8F0' }}
+                      />
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        )}
+
         {/* Thẻ hiển thị cước phí chuyến đi */}
         {booking?.estimated_price != null && (
           <View style={styles.priceCard}>
@@ -870,13 +941,19 @@ const TripTrackingScreen = () => {
         {currentStatus === 'completed' && (
           <View style={styles.completedActions}>
             {booking?.driver_id ? (
-              <TouchableOpacity
-                style={styles.rateButton}
-                activeOpacity={0.85}
-                onPress={handleRateDriver}
-              >
-                <Text style={styles.rateButtonText}>Đánh giá tài xế</Text>
-              </TouchableOpacity>
+              hasRated ? (
+                <View style={[styles.rateButton, { backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.rateButtonText, { color: '#16A34A' }]}>✓ Đã đánh giá tài xế</Text>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  style={styles.rateButton}
+                  activeOpacity={0.85}
+                  onPress={handleRateDriver}
+                >
+                  <Text style={styles.rateButtonText}>Đánh giá tài xế</Text>
+                </TouchableOpacity>
+              )
             ) : null}
             <TouchableOpacity
               style={styles.homeButton}

@@ -17,6 +17,14 @@ import { styles } from './MaintenanceServiceScreen.styles';
 
 const CURRENT_YEAR = new Date().getFullYear();
 
+const showAlert = (title, message) => {
+  if (Platform.OS === 'web') {
+    window.alert(message ? `${title}: ${message}` : title);
+    return;
+  }
+  Alert.alert(title, message);
+};
+
 export default function MaintenanceServiceScreen() {
   const navigation = useNavigation();
   const { params = {} } = useRoute();
@@ -41,13 +49,13 @@ export default function MaintenanceServiceScreen() {
     ];
 
     if (requiredValues.some((value) => !value.trim())) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin xe và yêu cầu dịch vụ.');
+      showAlert('Thiếu thông tin', 'Vui lòng điền đầy đủ thông tin xe và yêu cầu dịch vụ.');
       return;
     }
 
     const year = Number(registrationYear);
     if (!/^\d{4}$/.test(registrationYear) || year < 1900 || year > CURRENT_YEAR) {
-      Alert.alert('Năm đăng ký không hợp lệ', `Vui lòng nhập năm từ 1900 đến ${CURRENT_YEAR}.`);
+      showAlert('Năm đăng ký không hợp lệ', `Vui lòng nhập năm từ 1900 đến ${CURRENT_YEAR}.`);
       return;
     }
 

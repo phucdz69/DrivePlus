@@ -48,6 +48,14 @@ export default function MaintenanceTimeScreen() {
   const [pickerMode, setPickerMode] = useState('date');
   const [showPicker, setShowPicker] = useState(false);
 
+  const showAlert = (title, message) => {
+    if (Platform.OS === 'web') {
+      window.alert(message ? `${title}\n\n${message}` : title);
+      return;
+    }
+    Alert.alert(title, message);
+  };
+
   const openPicker = (mode) => {
     setPickerMode(mode);
     setPickerDate(scheduledAt);
@@ -70,23 +78,23 @@ export default function MaintenanceTimeScreen() {
 
   const handleContinue = () => {
     if (!params.centerId || !params.vehicleName) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng quay lại chọn xe và cơ sở bảo dưỡng.');
+      showAlert('Thiếu thông tin', 'Vui lòng quay lại chọn xe và cơ sở bảo dưỡng.');
       return;
     }
     if (!fullName.trim()) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập họ và tên người liên hệ.');
+      showAlert('Thiếu thông tin', 'Vui lòng nhập họ và tên người liên hệ.');
       return;
     }
     if (!/^0\d{9}$/.test(phone.trim())) {
-      Alert.alert('Số điện thoại không hợp lệ', 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.');
+      showAlert('Số điện thoại không hợp lệ', 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.');
       return;
     }
     if (!pickupAddress.trim()) {
-      Alert.alert('Thiếu địa chỉ', 'Vui lòng nhập địa chỉ để DrivePlus nhận xe.');
+      showAlert('Thiếu địa chỉ', 'Vui lòng nhập địa chỉ để DrivePlus nhận xe.');
       return;
     }
     if (scheduledAt.getTime() < Date.now() - 5 * 60 * 1000) {
-      Alert.alert('Thời gian không hợp lệ', 'Thời gian nhận xe không được ở quá khứ.');
+      showAlert('Thời gian không hợp lệ', 'Thời gian nhận xe không được ở quá khứ.');
       return;
     }
 
@@ -235,15 +243,42 @@ export default function MaintenanceTimeScreen() {
                 <Text style={styles.modalAction}>Xong</Text>
               </TouchableOpacity>
             </View>
-            <DateTimePicker
-              value={pickerDate}
-              mode={pickerMode}
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              onChange={handlePickerChange}
-              locale="vi-VN"
-              textColor="#000000"
-              themeVariant="light"
-            />
+            {Platform.OS === 'web' ? (
+              <View style={{ padding: 16 }}>
+                <input
+                  type={pickerMode === 'date' ? 'date' : 'time'}
+                  value={
+                    pickerMode === 'date'
+                      ? `${pickerDate.getFullYear()}-${String(pickerDate.getMonth() + 1).padStart(2, '0')}-${String(pickerDate.getDate()).padStart(2, '0')}`
+                      : `${String(pickerDate.getHours()).padStart(2, '0')}:${String(pickerDate.getMinutes()).padStart(2, '0')}`
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const next = new Date(pickerDate);
+                    if (pickerMode === 'date') {
+                      const [y, m, d] = val.split('-').map(Number);
+                      if (y && m && d) next.setFullYear(y, m - 1, d);
+                    } else {
+                      const [hh, mm] = val.split(':').map(Number);
+                      if (!isNaN(hh) && !isNaN(mm)) next.setHours(hh, mm, 0, 0);
+                    }
+                    setPickerDate(next);
+                  }}
+                  style={{ width: '100%', padding: 12, fontSize: 16, borderRadius: 8, border: '1px solid #CBD5E1' }}
+                />
+              </View>
+            ) : (
+              <DateTimePicker
+                value={pickerDate}
+                mode={pickerMode}
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={handlePickerChange}
+                locale="vi-VN"
+                textColor="#000000"
+                themeVariant="light"
+              />
+            )}
           </View>
         </View>
       </Modal>

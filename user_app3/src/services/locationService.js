@@ -39,17 +39,51 @@ export const getCurrentPlace = async (onCoords) => {
   }
 };
 
-// ===== Dùng cho bảo dưỡng =====
+// ===== Dùng cho bảo dưỡng & đăng kiểm =====
+
+const withTimeout = (promise, ms, message) =>
+  Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
+  ]);
 
 export const getCurrentCoordinates = async () => {
-  const permission = await Location.requestForegroundPermissionsAsync();
-  if (permission.status !== 'granted') {
-    throw new Error('DrivePlus cần quyền vị trí để tìm cơ sở sửa chữa gần bạn.');
+  // Trên Web ưu tiên navigator.geolocation trước để có timeout rõ ràng và tương thích mọi trình duyệt
+  if (typeof navigator !== 'undefined' && navigator.geolocation && typeof window !== 'undefined' && !Location.getLastKnownPositionAsync) {
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
+        (err) => reject(new Error(err?.message || 'Không lấy được vị trí trình duyệt.')),
+        { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+      );
+    });
   }
 
-  const position = await Location.getCurrentPositionAsync({
-    accuracy: Location.Accuracy.Balanced,
-  });
+  const permission = await Location.requestForegroundPermissionsAsync();
+  if (permission.status !== 'granted') {
+    throw new Error('DrivePlus cần quyền vị trí (hoặc bạn hãy chọn địa chỉ thủ công) để tìm cơ sở gần nhất.');
+  }
+
+  try {
+    const last = await Location.getLastKnownPositionAsync({
+      maxAge: 5 * 60 * 1000,
+      requiredAccuracy: 1000,
+    });
+    if (last?.coords) {
+      return {
+        latitude: last.coords.latitude,
+        longitude: last.coords.longitude,
+      };
+    }
+  } catch {
+    // Bỏ qua lỗi getLastKnownPositionAsync, thử getCurrentPositionAsync bên dưới
+  }
+
+  const position = await withTimeout(
+    Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }),
+    7000,
+    'Hết thời gian chờ tín hiệu GPS. Bạn có thể chọn địa chỉ thủ công.'
+  );
 
   return {
     latitude: position.coords.latitude,
@@ -58,18 +92,30 @@ export const getCurrentCoordinates = async () => {
 };
 
 export const reverseGeocodeCoordinates = async ({ latitude, longitude }) => {
-  const [place] = await Location.reverseGeocodeAsync({ latitude, longitude });
-  if (!place) return '';
+  // Ưu tiên Goong Reverse Geocode (chạy được trên cả Web lẫn Android/iOS)
+  try {
+    const { data } = await reverseGeocode(latitude, longitude);
+    if (data?.address) return data.address;
+  } catch {
+    // Thử fallback xuống Expo Location trên mobile
+  }
 
-  return [
-    place.name,
-    place.street,
-    place.district,
-    place.city,
-  ]
-    .filter(Boolean)
-    .filter((value, index, values) => values.indexOf(value) === index)
-    .join(', ');
+  try {
+    const [place] = await Location.reverseGeocodeAsync({ latitude, longitude });
+    if (!place) return '';
+
+    return [
+      place.name,
+      place.street,
+      place.district,
+      place.city,
+    ]
+      .filter(Boolean)
+      .filter((value, index, values) => values.indexOf(value) === index)
+      .join(', ');
+  } catch {
+    return '';
+  }
 };
 
 export const getDistanceKm = (from, to) => {

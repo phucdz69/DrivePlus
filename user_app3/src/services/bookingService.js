@@ -89,19 +89,25 @@ export const getQuote = ({ pickup, dropoff, stops, carType, distanceKm }) =>
   });
 
 /**
- * Lấy báo giá thuê tài xế theo giờ từ server backend (/bookings/quote-hire).
+ * Lấy báo giá thuê tài xế theo giờ + quãng đường từ server backend (/bookings/quote-hire).
  *
  * @param {object} params
- * @param {number} params.hours Số giờ thuê (bội số 0.5, tối thiểu 2 giờ)
+ * @param {number} params.hours Số giờ thuê (bội số 0.5, tối thiểu 0.5 giờ)
  * @param {string} [params.startAt] Thời điểm bắt đầu thuê (ISO string)
- * @returns {Promise<{ data: { hours: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number } | null, error: Error | null }>}
+ * @param {{ lat: number, lng: number }|null} [params.pickup] Toạ độ điểm đón
+ * @param {{ lat: number, lng: number }|null} [params.dropoff] Toạ độ điểm đến
+ * @param {number|null} [params.distanceKm] Quãng đường km dự phòng
+ * @returns {Promise<{ data: { hours: number, distanceKm: number|null, timeFare: number, distanceFloor: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number } | null, error: Error | null }>}
  */
-export const getHireQuote = ({ hours, startAt }) =>
+export const getHireQuote = ({ hours, startAt, pickup, dropoff, distanceKm }) =>
   request('/bookings/quote-hire', {
     method: 'POST',
     body: JSON.stringify({
       hours,
       startAt,
+      ...(pickup ? { pickup } : {}),
+      ...(dropoff ? { dropoff } : {}),
+      ...(typeof distanceKm === 'number' && !isNaN(distanceKm) ? { distanceKm } : {}),
     }),
   });
 
