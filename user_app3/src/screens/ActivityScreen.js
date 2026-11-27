@@ -165,6 +165,7 @@ const ActivityScreen = () => {
         key: `maint_${m.id}`,
         id: m.id,
         kind: 'maintenance',
+        serviceType: m.service_type,
         title: m.service_type === 'inspection' ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe',
         status: m.status,
         driverStage: m.driver_stage ?? null,
@@ -321,7 +322,15 @@ const ActivityScreen = () => {
         ) : null}
         {isMaintenance && item.hasQuote ? (
           <Text style={{ fontSize: 12, color: '#475569', marginTop: 2 }}>
-            Nhận/giao: {formatPrice(Number(item.transportFee || 0))} • Dịch vụ: {formatPrice(Number(item.repairQuote || 0))} • {item.paymentMethod === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}
+            Nhận/giao: {formatPrice(Number(item.transportFee || 0))} •{' '}
+            {item.serviceType === 'inspection' ? 'Lệ phí trạm' : 'Dịch vụ'}:{' '}
+            {formatPrice(Number(item.repairQuote || 0))} •{' '}
+            {item.paymentMethod === 'wallet' ? 'Ví DrivePlus' : 'Tiền mặt'}
+          </Text>
+        ) : null}
+        {isMaintenance && item.driverStage === 'returning' && item.status === 'quoted' ? (
+          <Text style={{ fontSize: 12, color: '#D97706', fontWeight: '700', marginTop: 4 }}>
+            ⏳ Tài xế đang chuẩn bị trả xe — Vui lòng duyệt báo giá bên dưới để hoàn tất nhận xe & thanh toán
           </Text>
         ) : null}
         {item.driverLine ? (
@@ -362,7 +371,9 @@ const ActivityScreen = () => {
                   Tổng giá thương lượng: {formatPrice(item.negotiatedTotal)}
                 </Text>
                 <Text style={styles.quoteHint}>
-                  Phí nhận/giao: {formatPrice(Number(item.transportFee || 0))} + Chi phí cơ sở: {formatPrice(Number(item.repairQuote || 0))}
+                  Phí nhận/giao: {formatPrice(Number(item.transportFee || 0))} +{' '}
+                  {item.serviceType === 'inspection' ? 'Lệ phí trạm' : 'Chi phí cơ sở'}:{' '}
+                  {formatPrice(Number(item.repairQuote || 0))}
                   {item.negotiatedNote ? `\nGhi chú: ${item.negotiatedNote}` : ''}
                 </Text>
                 <Text style={[styles.quoteHint, { marginTop: 6, fontWeight: '600', color: '#334155' }]}>

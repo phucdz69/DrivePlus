@@ -99,12 +99,13 @@ export const getQuote = ({ pickup, dropoff, stops, carType, distanceKm }) =>
  * @param {number|null} [params.distanceKm] Quãng đường km dự phòng
  * @returns {Promise<{ data: { hours: number, distanceKm: number|null, timeFare: number, distanceFloor: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number } | null, error: Error | null }>}
  */
-export const getHireQuote = ({ hours, startAt, pickup, dropoff, distanceKm }) =>
+export const getHireQuote = ({ hours, startAt, pickup, dropoff, distanceKm, hireMode = 'hourly' }) =>
   request('/bookings/quote-hire', {
     method: 'POST',
     body: JSON.stringify({
       hours,
       startAt,
+      hireMode,
       ...(pickup ? { pickup } : {}),
       ...(dropoff ? { dropoff } : {}),
       ...(typeof distanceKm === 'number' && !isNaN(distanceKm) ? { distanceKm } : {}),

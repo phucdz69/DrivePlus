@@ -43,7 +43,7 @@ export default function DriverTabs() {
       <Tab.Screen
         name={NavigationName.DriverMaintenance}
         component={MaintenanceBoardScreen}
-        options={{ tabBarLabel: 'Bảo dưỡng' }}
+        options={{ tabBarLabel: 'Dịch vụ' }}
       />
       <Tab.Screen
         name={NavigationName.DriverHistory}

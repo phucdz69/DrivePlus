@@ -5,11 +5,23 @@ import { findCenter } from '../data/maintenanceCenters';
 
 const unavailable = (operation) => ({ data: null, error: getSupabaseUnavailableError(operation) });
 
-// Gắn tọa độ cơ sở (tra từ danh sách cơ sở đối tác) vào đơn.
+// Gắn tọa độ cơ sở (ưu tiên tọa độ lưu kèm đơn hàng, sau đó tra từ danh sách cơ sở đối tác) vào đơn.
 export const normalizeJob = (row) => {
   if (!row) return null;
   const center = findCenter(row.center_id);
-  return { ...row, center_lat: center?.latitude ?? null, center_lng: center?.longitude ?? null };
+  const centerLat =
+    row.center_latitude != null
+      ? Number(row.center_latitude)
+      : row.inspection_details?.center_lat ?? center?.latitude ?? null;
+  const centerLng =
+    row.center_longitude != null
+      ? Number(row.center_longitude)
+      : row.inspection_details?.center_lng ?? center?.longitude ?? null;
+  return {
+    ...row,
+    center_lat: centerLat,
+    center_lng: centerLng,
+  };
 };
 
 const withJob = (result) => ({ ...result, data: normalizeJob(result.data) });

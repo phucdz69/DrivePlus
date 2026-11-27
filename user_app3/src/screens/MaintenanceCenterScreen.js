@@ -13,6 +13,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
 import { CENTERS } from '../data/maintenanceData';
 import { getMaintenanceCenters } from '../services/maintenanceService';
+import { searchServiceCenters } from '../services/goongService';
 import { getCurrentCoordinates, getDistanceKm, reverseGeocodeCoordinates } from '../services/locationService';
 import { styles } from './MaintenanceCenterScreen.styles';
 
@@ -22,6 +23,8 @@ export default function MaintenanceCenterScreen() {
   const isInspection = route.params?.serviceType === 'inspection';
 
   const [centers, setCenters] = useState(CENTERS);
+  const [goongCenters, setGoongCenters] = useState([]);
+  const [searchingGoong, setSearchingGoong] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [coordinates, setCoordinates] = useState(null);
   const [pickupAddress, setPickupAddress] = useState('');
@@ -30,18 +33,51 @@ export default function MaintenanceCenterScreen() {
   const [addressWarning, setAddressWarning] = useState('');
   const manualAddressSelected = useRef(false);
 
-  // Tải danh sách cơ sở đối tác từ Supabase (fallback CENTERS)
+  // Tải danh sách cơ sở đối tác từ Supabase và gộp thêm các tỉnh thành từ CENTERS
   useEffect(() => {
     let cancelled = false;
     getMaintenanceCenters().then(({ data }) => {
       if (!cancelled && Array.isArray(data) && data.length > 0) {
-        setCenters(data);
+        const merged = [...data];
+        const existingIds = new Set(data.map((c) => c.id));
+        for (const fallback of CENTERS) {
+          if (!existingIds.has(fallback.id)) merged.push(fallback);
+        }
+        setCenters(merged);
       }
     });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Tự động gợi ý trung tâm đăng kiểm hoặc gara bảo dưỡng gần tọa độ hiện tại trên toàn quốc qua Goong Places
+  useEffect(() => {
+    const q = searchText.trim();
+    if (!coordinates && q.length < 2) return undefined;
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearchingGoong(true);
+      try {
+        const { data } = await searchServiceCenters(
+          isInspection ? 'inspection' : 'periodic',
+          q,
+          coordinates
+        );
+        if (!cancelled && Array.isArray(data)) {
+          setGoongCenters(data);
+        }
+      } finally {
+        if (!cancelled) setSearchingGoong(false);
+      }
+    }, q.length >= 2 ? 400 : 50);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isInspection, coordinates, searchText]);
 
   // Nhận địa chỉ thủ công từ màn AddressSearchScreen khi khách tự chọn vị trí
   const picked = route.params?.pickedPlace;
@@ -106,7 +142,22 @@ export default function MaintenanceCenterScreen() {
     const query = searchText.trim().toLocaleLowerCase('vi');
     const targetScope = isInspection ? 'inspection' : 'periodic';
 
-    const list = centers
+    // Gộp cơ sở từ DB/hệ thống và điểm thực tế toàn quốc từ Goong (chống trùng theo tên)
+    const combined = [...centers];
+    if (goongCenters.length > 0) {
+      const seenNames = new Set(
+        combined.map((c) => String(c.name || '').trim().toLocaleLowerCase('vi'))
+      );
+      for (const gc of goongCenters) {
+        const normName = String(gc.name || '').trim().toLocaleLowerCase('vi');
+        if (!seenNames.has(normName)) {
+          seenNames.add(normName);
+          combined.push(gc);
+        }
+      }
+    }
+
+    const list = combined
       .map((center) => {
         const scopes = Array.isArray(center.service_scope) ? center.service_scope : ['periodic', 'inspection'];
         const supportsRequested = scopes.includes(targetScope);
@@ -117,7 +168,9 @@ export default function MaintenanceCenterScreen() {
         };
       })
       .filter((center) => {
+        if (!center.supportsRequested) return false;
         if (!query) return true;
+        if (center.fromGoong) return true;
         return `${center.name} ${center.address} ${center.city || ''}`
           .toLocaleLowerCase('vi')
           .includes(query);
@@ -136,7 +189,7 @@ export default function MaintenanceCenterScreen() {
       }
       return 0;
     });
-  }, [centers, coordinates, isInspection, searchText]);
+  }, [centers, goongCenters, coordinates, isInspection, searchText]);
 
   const selectCenter = (center) => {
     navigation.navigate(NavigationName.MaintenanceTime, {
@@ -173,18 +226,25 @@ export default function MaintenanceCenterScreen() {
           {isInspection ? 'Chọn nơi đăng kiểm' : 'Chọn nơi bảo dưỡng'}
         </Text>
         <Text style={styles.description}>
-          Danh sách được sắp xếp theo khoảng cách từ vị trí của bạn. Nếu GPS bị tắt, bạn vẫn có thể chọn địa chỉ thủ công hoặc chọn trực tiếp cơ sở bên dưới.
+          {isInspection
+            ? 'Gợi ý trung tâm đăng kiểm trên toàn quốc dựa theo GPS hoặc theo tên tỉnh/thành phố bạn nhập.'
+            : 'Gợi ý gara & trung tâm bảo dưỡng ô tô trên toàn quốc dựa theo GPS hoặc theo tên tỉnh/thành phố bạn nhập.'}
         </Text>
 
         <View style={styles.searchBox}>
           <Ionicons name="search-outline" size={18} color="#64748B" />
           <TextInput
             style={styles.searchInput}
-            placeholder="Tìm tên, quận, thành phố (Hà Nội, TP.HCM, Đà Nẵng...)"
+            placeholder={
+              isInspection
+                ? 'Tìm theo tỉnh/thành phố hoặc tên trạm (VD: Hưng Yên, Hải Phòng, Cần Thơ...)'
+                : 'Tìm theo tỉnh/thành phố hoặc tên gara (VD: Hải Phòng, Bình Dương, Cần Thơ...)'
+            }
             placeholderTextColor="#94A3B8"
             value={searchText}
             onChangeText={setSearchText}
           />
+          {searchingGoong ? <ActivityIndicator size="small" color="#1D4ED8" /> : null}
         </View>
 
         {isLoading ? (
@@ -253,7 +313,11 @@ export default function MaintenanceCenterScreen() {
                   {index === 0 && center.distanceKm != null ? (
                     <Text style={[styles.nearestBadge, { marginTop: 0 }]}>Gần bạn nhất</Text>
                   ) : null}
-                  {Array.isArray(center.service_scope) && center.service_scope.includes('inspection') ? (
+                  {center.fromGoong ? (
+                    <Text style={{ fontSize: 11, fontWeight: '600', color: '#059669' }}>
+                      {isInspection ? 'Gợi ý trạm thực tế gần bạn' : 'Gợi ý gara thực tế gần bạn'}
+                    </Text>
+                  ) : Array.isArray(center.service_scope) && center.service_scope.includes('inspection') ? (
                     <Text style={{ fontSize: 11, fontWeight: '600', color: '#2563EB' }}>
                       Hỗ trợ đăng kiểm
                     </Text>
@@ -272,7 +336,9 @@ export default function MaintenanceCenterScreen() {
                 style={styles.selectButton}
                 onPress={() => selectCenter(center)}
               >
-                <Text style={styles.selectText}>Chọn cơ sở</Text>
+                <Text style={styles.selectText}>
+                  {isInspection ? 'Chọn trạm này' : 'Chọn cơ sở'}
+                </Text>
               </TouchableOpacity>
             </View>
           </View>

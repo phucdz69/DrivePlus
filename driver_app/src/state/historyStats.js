@@ -24,9 +24,11 @@ export function tripToItem(trip) {
   };
 }
 
-// Đơn bảo dưỡng/đăng kiểm tài xế đã làm: tổng giá thương lượng (nhận/giao + sửa chữa/đăng kiểm).
+// Đơn bảo dưỡng/đăng kiểm tài xế đã làm: CHỈ tính hoàn thành & cộng thu nhập khi status = 'completed'
+// (đồng nghĩa khách đã duyệt báo giá và hoàn tất bàn giao trả xe).
 export function jobToItem(job) {
-  const done = job.driver_stage === 'delivered' || job.status === 'completed';
+  const done = job.status === 'completed';
+  const status = done ? 'completed' : job.status === 'cancelled' ? 'cancelled' : 'pending';
   const time = new Date(job.updated_at || job.scheduled_at || job.created_at);
   const negotiatedTotal = Number(job.repair_quote || 0) + Number(job.transport_fee || 0);
   return {
@@ -34,9 +36,9 @@ export function jobToItem(job) {
     id: job.id,
     kind: 'maintenance',
     title: job.service_type === 'inspection' ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe',
-    status: done ? 'completed' : 'cancelled',
+    status,
     time,
-    amount: negotiatedTotal > 0 ? negotiatedTotal : Number(job.total_price || 0),
+    amount: done ? (negotiatedTotal > 0 ? negotiatedTotal : Number(job.total_price || 0)) : 0,
     from: job.pickup_address,
     to: job.center_name,
     raw: job,

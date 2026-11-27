@@ -333,6 +333,42 @@ export function calcHireFare(rule, hours, surges = [], now = new Date(), distanc
   };
 }
 
+/**
+ * Gói thuê tài xế đi 1 chuyến (A -> B), khách không cần ước lượng số giờ.
+ * Mở cửa 2 km đầu 90.000đ, km 3-15 tính 15.000đ/km, từ km 16 tính 12.000đ/km.
+ *
+ * @param {number|null} distanceKm
+ * @param {Array} [surges=[]]
+ * @param {Date|string|number} [now=new Date()]
+ * @returns {{ distanceKm: number, baseFare: number, multiplier: number, surgeNames: string[], fare: number }}
+ */
+export function calcHireTripFare(distanceKm, surges = [], now = new Date()) {
+  const validKm = typeof distanceKm === 'number' && !isNaN(distanceKm) && distanceKm > 0 ? distanceKm : 0;
+  let baseFare = 90000;
+  if (validKm > 2) {
+    const midKm = Math.min(validKm, 15) - 2;
+    const farKm = Math.max(0, validKm - 15);
+    baseFare += midKm * 15000 + farKm * 12000;
+  }
+  baseFare = Math.round(baseFare);
+
+  const activeSurges = (surges || []).filter((s) => isSurgeActive(s, now));
+  const surgeNames = activeSurges.map((s) => s.name);
+  let multiplier = 1.0;
+  if (activeSurges.length > 0) {
+    multiplier = Math.max(1.0, ...activeSurges.map((s) => Number(s.multiplier)));
+  }
+
+  const fare = Math.round((baseFare * multiplier) / 1000) * 1000;
+  return {
+    distanceKm: validKm,
+    baseFare,
+    multiplier,
+    surgeNames,
+    fare,
+  };
+}
+
 // ============================================================================
 // LỚP ĐỌC CẤU HÌNH DB VỚI CACHE 60 GIÂY
 // ============================================================================

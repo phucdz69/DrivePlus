@@ -35,23 +35,37 @@ export const getMyWalletTransactions = async (limit = 30) => {
   };
 };
 
+export const MAX_DEMO_TOPUP = 1000000000;
+
 /**
- * Nạp tiền mô phỏng vào ví (1.000đ - 5.000.000đ) (qua RPC wallet_topup_demo).
+ * Nạp tiền mô phỏng vào ví (1.000đ - 1.000.000.000đ) (qua RPC wallet_topup_demo).
  * @param {number} amount Số tiền nạp
  * @returns {Promise<{ data: number | null, error: any }>}
  */
 export const topupDemo = async (amount) => {
   const numericAmount = Math.round(Number(amount));
-  if (isNaN(numericAmount) || numericAmount < 1000 || numericAmount > 5000000) {
+  if (isNaN(numericAmount) || numericAmount < 1000 || numericAmount > MAX_DEMO_TOPUP) {
     return {
       data: null,
-      error: new Error('Số tiền nạp mô phỏng phải từ 1.000đ đến 5.000.000đ'),
+      error: new Error('Số tiền nạp mô phỏng phải từ 1.000đ đến 1.000.000.000đ'),
     };
   }
 
   const { data, error } = await supabase.rpc('wallet_topup_demo', {
     p_amount: numericAmount,
   });
+
+  if (error) {
+    const msg = String(error.message || '');
+    if (error.code === '22003' && msg.includes('5.000.000') && numericAmount > 5000000) {
+      return {
+        data: null,
+        error: new Error(
+          'Database hiện đang giới hạn tối đa 5.000.000đ/lần. Hãy chạy migration 034_fix_maintenance_approval_and_wallet.sql trong Supabase để nạp tới 1.000.000.000đ/lần, hoặc nạp tối đa 5.000.000đ.'
+        ),
+      };
+    }
+  }
 
   return {
     data: data != null ? Number(data) : null,

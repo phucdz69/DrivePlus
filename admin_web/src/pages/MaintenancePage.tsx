@@ -245,27 +245,6 @@ export default function MaintenancePage() {
                       className="cursor-pointer hover:bg-slate-50/80 transition"
                     >
                       <td className="py-3 px-4">
-                        {hasQuote ? (
-                          <div>
-                            <span className="font-extrabold text-blue-600 block">
-                              {formatPrice(totalQuoted)}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              {a.customer_approved_at
-                                ? '✓ Khách đã duyệt'
-                                : a.status === 'quoted'
-                                  ? 'Chờ khách duyệt'
-                                  : 'Đã báo giá'}
-                              {' • '}
-                              {a.payment_method === 'wallet' ? 'Ví' : 'Tiền mặt'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 italic">Chưa báo giá</span>
-                        )}
-                      </td>
-
-                      <td className="py-3 px-4">
                         <span className="font-mono font-bold text-slate-900 block">
                           #{a.id.slice(0, 8)}
                         </span>
@@ -278,27 +257,6 @@ export default function MaintenancePage() {
                         >
                           {a.service_type === 'inspection' ? 'Đăng kiểm' : 'Bảo dưỡng'}
                         </span>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        {hasQuote ? (
-                          <div>
-                            <span className="font-extrabold text-blue-600 block">
-                              {formatPrice(totalQuoted)}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              {a.customer_approved_at
-                                ? '✓ Khách đã duyệt'
-                                : a.status === 'quoted'
-                                  ? 'Chờ khách duyệt'
-                                  : 'Đã báo giá'}
-                              {' • '}
-                              {a.payment_method === 'wallet' ? 'Ví' : 'Tiền mặt'}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 italic">Chưa báo giá</span>
-                        )}
                       </td>
 
                       <td className="py-3 px-4">
@@ -432,7 +390,11 @@ export default function MaintenancePage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-500">Chi phí sửa / đăng kiểm:</span>
+                  <span className="font-semibold text-slate-500">
+                    {selectedItem.service_type === 'inspection'
+                      ? 'Lệ phí trạm / biên lai:'
+                      : 'Chi phí sửa chữa / bảo dưỡng:'}
+                  </span>
                   <span className="font-bold text-slate-800">
                     {selectedItem.repair_quote != null ? formatPrice(selectedItem.repair_quote) : 'Chưa báo'}
                   </span>
@@ -500,9 +462,93 @@ export default function MaintenancePage() {
                   )}
                   {selectedItem.registration_year && (
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Năm đăng kiểm:</span>
+                      <span className="text-slate-500">Năm sản xuất / ĐK:</span>
                       <span className="font-medium text-slate-700">{selectedItem.registration_year}</span>
                     </div>
+                  )}
+                  {selectedItem.service_type === 'inspection' && selectedItem.inspection_details ? (
+                    <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                      {selectedItem.inspection_details.vehicle_group_label && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Nhóm xe:</span>
+                          <span className="font-semibold text-slate-800">
+                            {selectedItem.inspection_details.vehicle_group_label}
+                          </span>
+                        </div>
+                      )}
+                      {selectedItem.inspection_details.plate_color_label && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Màu biển số:</span>
+                          <span className="font-semibold text-slate-800">
+                            {selectedItem.inspection_details.plate_color_label}
+                          </span>
+                        </div>
+                      )}
+                      {selectedItem.inspection_details.expiry_status_label && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Tình trạng tem:</span>
+                          <span className="font-semibold text-purple-700">
+                            {selectedItem.inspection_details.expiry_status_label}
+                            {selectedItem.inspection_details.expiry_date
+                              ? ` (${selectedItem.inspection_details.expiry_date})`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+                      {Array.isArray(selectedItem.inspection_details.document_labels) &&
+                        selectedItem.inspection_details.document_labels.length > 0 && (
+                          <div>
+                            <span className="text-slate-500 block mb-1">Giấy tờ sẵn có:</span>
+                            <div className="flex flex-wrap gap-1">
+                              {selectedItem.inspection_details.document_labels.map((doc) => (
+                                <span
+                                  key={doc}
+                                  className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 text-[10px] font-semibold"
+                                >
+                                  {doc}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      {Array.isArray(selectedItem.inspection_details.addon_labels) &&
+                        selectedItem.inspection_details.addon_labels.length > 0 && (
+                          <div>
+                            <span className="text-slate-500 block mb-1">Hỗ trợ thêm:</span>
+                            <div className="flex flex-wrap gap-1">
+                              {selectedItem.inspection_details.addon_labels.map((addon) => (
+                                <span
+                                  key={addon}
+                                  className="px-2 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-semibold"
+                                >
+                                  {addon}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      {selectedItem.inspection_details.customer_note && (
+                        <div className="text-slate-600 pt-1">
+                          <span className="text-slate-500 font-semibold">Ghi chú: </span>
+                          {selectedItem.inspection_details.customer_note}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {selectedItem.last_maintenance && (
+                        <div className="flex justify-between">
+                          <span className="text-slate-500">Bảo dưỡng gần nhất:</span>
+                          <span className="font-medium text-slate-700">{selectedItem.last_maintenance}</span>
+                        </div>
+                      )}
+                      {selectedItem.note && (
+                        <div className="pt-1.5 border-t border-slate-100 text-slate-600">
+                          <span className="text-slate-500 font-semibold">Yêu cầu: </span>
+                          {selectedItem.note}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -510,7 +556,7 @@ export default function MaintenancePage() {
               {/* Service Center Info */}
               <div className="space-y-2">
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                  Cơ Sở Dịch Vụ
+                  {selectedItem.service_type === 'inspection' ? 'Trung Tâm Đăng Kiểm' : 'Cơ Sở Bảo Dưỡng'}
                 </span>
                 <div className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5">
                   <span className="font-bold text-slate-900 block">{selectedItem.center_name || 'Chưa chỉ định'}</span>

@@ -12,6 +12,7 @@ const MESSAGES = {
   CUSTOMER_CANCELLED: 'Khách đã hủy chuyến.',
   MAINTENANCE_TAKEN: 'Đơn đã có tài xế khác nhận.',
   MAINTENANCE_CANCELLED: 'Khách đã hủy đơn này.',
+  CUSTOMER_APPROVAL_REQUIRED: 'Khách hàng chưa xác nhận báo giá. Vui lòng chờ khách đồng ý trên ứng dụng trước khi trả xe.',
   SERVICE_NOT_ENABLED: 'Bạn chưa bật dịch vụ này ở trang Điều phối.',
   NOT_AUTHENTICATED: 'Bạn cần đăng nhập để thực hiện thao tác này.',
   INVALID_VEHICLE_TYPE: 'Loại phương tiện không hợp lệ.',

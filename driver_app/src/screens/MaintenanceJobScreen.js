@@ -152,7 +152,10 @@ export default function MaintenanceJobScreen() {
   };
 
   const totalNegotiated = Number(job?.repair_quote || 0) + Number(job?.transport_fee || 0);
-  const hasAnyQuote = job?.repair_quote != null || job?.transport_fee != null;
+  const hasAnyQuote = (job?.repair_quote != null || job?.transport_fee != null) && totalNegotiated > 0;
+  const isQuoteApproved =
+    Boolean(job?.customer_approved_at) && !['pending', 'quoted'].includes(job?.status);
+  const deliveryBlockedByApproval = action?.nextStage === 'delivered' && !isQuoteApproved;
 
   const call = () => job?.customer_phone && Linking.openURL(`tel:${job.customer_phone}`);
   const message = () => job?.customer_phone && Linking.openURL(`sms:${job.customer_phone}`);
@@ -208,8 +211,47 @@ export default function MaintenanceJobScreen() {
                   .filter(Boolean)
                   .join(' • ')}
               </Text>
-              {job.last_maintenance ? <Text style={styles.hint}>Lần bảo dưỡng gần nhất: {job.last_maintenance}</Text> : null}
-              {job.note ? <Text style={styles.hint}>Yêu cầu: {job.note}</Text> : null}
+              {job.service_type === 'inspection' && job.inspection_details ? (
+                <View style={{ marginTop: 6, gap: 3 }}>
+                  {job.inspection_details.plate_color_label ? (
+                    <Text style={styles.hint}>
+                      Loại biển: {job.inspection_details.plate_color_label}
+                    </Text>
+                  ) : null}
+                  {job.inspection_details.expiry_status_label ? (
+                    <Text style={styles.hint}>
+                      Tình trạng: {job.inspection_details.expiry_status_label}
+                      {job.inspection_details.expiry_date
+                        ? ` (Hạn ${job.inspection_details.expiry_date})`
+                        : ''}
+                    </Text>
+                  ) : null}
+                  {Array.isArray(job.inspection_details.document_labels) &&
+                  job.inspection_details.document_labels.length > 0 ? (
+                    <Text style={styles.hint}>
+                      Giấy tờ sẵn có: {job.inspection_details.document_labels.join(', ')}
+                    </Text>
+                  ) : null}
+                  {Array.isArray(job.inspection_details.addon_labels) &&
+                  job.inspection_details.addon_labels.length > 0 ? (
+                    <Text style={styles.hint}>
+                      Hỗ trợ thêm: {job.inspection_details.addon_labels.join(', ')}
+                    </Text>
+                  ) : null}
+                  {job.inspection_details.customer_note ? (
+                    <Text style={styles.hint}>
+                      Ghi chú khách: {job.inspection_details.customer_note}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <>
+                  {job.service_type !== 'inspection' && job.last_maintenance ? (
+                    <Text style={styles.hint}>Lần bảo dưỡng gần nhất: {job.last_maintenance}</Text>
+                  ) : null}
+                  {job.note ? <Text style={styles.hint}>Yêu cầu: {job.note}</Text> : null}
+                </>
+              )}
             </Card>
 
             <Card style={styles.card}>
@@ -231,7 +273,9 @@ export default function MaintenanceJobScreen() {
             </Card>
 
             <Card style={styles.card}>
-              <Text style={styles.label}>CƠ SỞ BẢO DƯỠNG</Text>
+              <Text style={styles.label}>
+                {job.service_type === 'inspection' ? 'TRUNG TÂM ĐĂNG KIỂM' : 'CƠ SỞ BẢO DƯỠNG'}
+              </Text>
               <Text style={styles.value}>{job.center_name ?? 'Chưa chọn cơ sở'}</Text>
               <Text style={styles.address}>{job.center_address ?? ''}</Text>
             </Card>
@@ -272,13 +316,15 @@ export default function MaintenanceJobScreen() {
               {(quoteOpen || !hasAnyQuote) && (
                 <View style={{ marginTop: 12, gap: 8, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.slate100 }}>
                   <Text style={{ fontSize: 12, fontWeight: '600', color: colors.slate700 }}>
-                    Phí nhận & giao xe (VNĐ)
+                    {job.service_type === 'inspection'
+                      ? 'Phí nhận/giao & làm thủ tục hộ (VNĐ)'
+                      : 'Phí nhận & giao xe (VNĐ)'}
                   </Text>
                   <TextInput
                     value={transportInput}
                     onChangeText={setTransportInput}
                     keyboardType="numeric"
-                    placeholder="Ví dụ: 100000"
+                    placeholder={job.service_type === 'inspection' ? 'Ví dụ: 350000' : 'Ví dụ: 100000'}
                     placeholderTextColor="#94A3B8"
                     style={{
                       borderWidth: 1,
@@ -292,7 +338,9 @@ export default function MaintenanceJobScreen() {
                     }}
                   />
                   <Text style={{ fontSize: 12, fontWeight: '600', color: colors.slate700 }}>
-                    Chi phí {job.service_type === 'inspection' ? 'đăng kiểm tại trạm' : 'bảo dưỡng / sửa chữa'} (VNĐ)
+                    {job.service_type === 'inspection'
+                      ? 'Lệ phí trạm & đường bộ theo biên lai (VNĐ)'
+                      : 'Chi phí bảo dưỡng / sửa chữa (VNĐ)'}
                   </Text>
                   <TextInput
                     value={repairInput}
@@ -348,7 +396,38 @@ export default function MaintenanceJobScreen() {
 
           {action ? (
             <FooterBar>
-              {action.requiresHandover ? (
+              {deliveryBlockedByApproval ? (
+                <View style={{ gap: 6 }}>
+                  <View
+                    style={{
+                      backgroundColor: '#FEF3C7',
+                      borderWidth: 1,
+                      borderColor: '#F59E0B',
+                      borderRadius: 10,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '600', color: '#92400E', textAlign: 'center' }}>
+                      {hasAnyQuote
+                        ? '⏳ Khách hàng chưa xác nhận báo giá trên User App. Khi khách đồng ý, bạn mới có thể chụp ảnh trả xe và nhận tiền.'
+                        : '⚠️ Bạn chưa gửi báo giá. Hãy nhập và gửi báo giá ở mục trên để khách xác nhận trước khi trả xe.'}
+                    </Text>
+                  </View>
+                  <PrimaryButton
+                    title={hasAnyQuote ? 'Đang chờ khách duyệt báo giá...' : 'Chưa thể trả xe (Cần báo giá)'}
+                    onPress={() =>
+                      notify(
+                        'Chưa thể chụp ảnh trả xe',
+                        hasAnyQuote
+                          ? 'Khách hàng cần bấm Đồng ý báo giá và chọn phương thức thanh toán trên User App trước khi bạn trả xe.'
+                          : 'Hãy nhập Phí nhận/giao và Chi phí dịch vụ/đăng kiểm rồi gửi báo giá cho khách trước.'
+                      )
+                    }
+                    disabled
+                  />
+                </View>
+              ) : action.requiresHandover ? (
                 <PrimaryButton title={action.label} onPress={() => setHandoverVisible(true)} loading={busy} />
               ) : (
                 <SwipeActionButton label={action.label} onComplete={() => handleAdvance(action.nextStage)} loading={busy} />

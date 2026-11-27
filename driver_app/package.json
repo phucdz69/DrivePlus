@@ -1,6 +1,6 @@
 {
   "name": "driveplus",
-  "main": "expo/AppEntry.js",
+  "main": "index.js",
   "version": "1.0.0",
   "dependencies": {
     "@expo/ui": "~58.0.27",

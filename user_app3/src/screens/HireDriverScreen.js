@@ -1,10 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   ScrollView,
-  Image,
   Switch,
   Modal,
   Platform,
@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialCommunityIcons, FontAwesome, MaterialIcons } from '@expo/vector-icons';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { styles } from './HireDriverScreen.styles';
 import NavigationName from '../constants/NavigationName';
@@ -21,7 +21,11 @@ import GoongMap from '../components/GoongMap';
 import PaymentMethodPicker from '../components/PaymentMethodPicker';
 import { createBooking, getHireQuote, formatErrorMessage } from '../services/bookingService';
 import { getDirections } from '../services/goongService';
-import { supabase } from '../services/supabaseClient';
+import {
+  addFavoriteDriverByCode,
+  listFavoriteDrivers,
+  removeFavoriteDriver,
+} from '../services/favoriteDriverService';
 import { useCurrentPickup } from '../hooks/useCurrentPickup';
 import { formatPrice } from '../utils/pricing';
 
@@ -33,7 +37,15 @@ const showAlert = (title, message) => {
   Alert.alert(title, message);
 };
 
-const calcClientHireFallback = (hours, distanceKm) => {
+const calcClientHireFallback = (hours, distanceKm, hireMode = 'hourly') => {
+  if (hireMode === 'trip') {
+    const validKm = typeof distanceKm === 'number' && !isNaN(distanceKm) && distanceKm > 0 ? distanceKm : 0;
+    let base = 90000;
+    if (validKm > 2) {
+      base += (Math.min(validKm, 15) - 2) * 15000 + Math.max(0, validKm - 15) * 12000;
+    }
+    return Math.round(base / 1000) * 1000;
+  }
   const timeFare = Math.round(hours * 120000);
   if (typeof distanceKm === 'number' && !isNaN(distanceKm) && distanceKm > 0) {
     const distFloor = Math.round(60000 + Math.max(0, distanceKm - 2) * 12000);
@@ -66,11 +78,13 @@ export default function HireDriverScreen() {
   const [pickerMode, setPickerMode] = useState('date'); // 'date' | 'time'
   const [showPickerModal, setShowPickerModal] = useState(false);
 
-  const [activeTab, setActiveTab] = useState('nearest');
-  const [selectedDriver, setSelectedDriver] = useState('auto'); // 'auto' hoặc driver_id thật
-  const [nearbyDrivers, setNearbyDrivers] = useState([]);
+  const preselectedDriverId = route.params?.preselectedDriverId ?? null;
+  const [selectedDriver, setSelectedDriver] = useState(preselectedDriverId || 'auto'); // 'auto' hoặc driver_id yêu thích
   const [favoriteDrivers, setFavoriteDrivers] = useState([]);
   const [loadingDrivers, setLoadingDrivers] = useState(false);
+  const [driverCodeInput, setDriverCodeInput] = useState('');
+  const [addingCode, setAddingCode] = useState(false);
+  const [codeFeedback, setCodeFeedback] = useState({ type: '', text: '' });
 
   // Toggle states
   const [hasAlcohol, setHasAlcohol] = useState(false);
@@ -79,62 +93,78 @@ export default function HireDriverScreen() {
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Số giờ thuê (bước 0.5 giờ, tối thiểu 30 phút)
+  // Gói thuê: 'hourly' (Plan 1 Hybrid) | 'trip' (Plan 2 - Đi 1 chuyến A->B)
+  const [hireMode, setHireMode] = useState('hourly');
   const [hours, setHours] = useState(0.5);
-  const [hireQuote, setHireQuote] = useState(null); // { hours, baseFare, multiplier, surgeNames, fare, isEstimated }
+  const [hireQuote, setHireQuote] = useState(null);
 
-  // Định dạng thời gian thuê hiển thị thân thiện: "30 phút", "1 giờ", "1,5 giờ"...
+  useEffect(() => {
+    if (preselectedDriverId) {
+      setSelectedDriver(preselectedDriverId);
+    }
+  }, [preselectedDriverId]);
+
   const formatDuration = (h) => {
     if (h === 0.5) return '30 phút';
     if (Number.isInteger(h)) return `${h} giờ`;
     return `${String(h).replace('.', ',')} giờ`;
   };
 
-  // Lấy danh sách tài xế thật đang trực tuyến / yêu thích từ Supabase
-  useEffect(() => {
-    if (!supabase) return undefined;
-    let cancelled = false;
+  const loadFavorites = useCallback(async () => {
     setLoadingDrivers(true);
+    const { data } = await listFavoriteDrivers();
+    setFavoriteDrivers(data || []);
+    setLoadingDrivers(false);
+  }, []);
 
-    Promise.all([
-      supabase.rpc('list_nearby_hire_drivers', {
-        p_lat: pickupCoord?.lat ?? null,
-        p_lng: pickupCoord?.lng ?? null,
-        p_limit: 10,
-      }),
-      supabase.rpc('list_favorite_drivers'),
-    ])
-      .then(([nearbyRes, favRes]) => {
-        if (cancelled) return;
-        setNearbyDrivers(Array.isArray(nearbyRes?.data) ? nearbyRes.data : []);
-        setFavoriteDrivers(Array.isArray(favRes?.data) ? favRes.data : []);
-      })
-      .catch(() => {
-        // Fallback giữ nguyên chế độ điều phối tự động
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDrivers(false);
-      });
+  useFocusEffect(
+    useCallback(() => {
+      loadFavorites();
+    }, [loadFavorites])
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [pickupCoord?.lat, pickupCoord?.lng]);
+  const handleAddFavoriteCode = async () => {
+    const clean = driverCodeInput.trim().toUpperCase();
+    if (!clean) {
+      setCodeFeedback({ type: 'error', text: 'Vui lòng nhập mã tài xế (VD: DP...).' });
+      return;
+    }
+    setAddingCode(true);
+    setCodeFeedback({ type: '', text: '' });
+    const { data: addedId, error } = await addFavoriteDriverByCode(clean);
+    setAddingCode(false);
+    if (error) {
+      setCodeFeedback({ type: 'error', text: error.message });
+      return;
+    }
+    setDriverCodeInput('');
+    setCodeFeedback({ type: 'success', text: `Đã thêm tài xế ${clean} vào danh sách yêu thích.` });
+    await loadFavorites();
+    if (addedId) setSelectedDriver(addedId);
+  };
 
-  // Lấy báo giá từ backend (/bookings/quote-hire) kèm tọa độ/quãng đường
+  const handleRemoveFavorite = async (driverId) => {
+    await removeFavoriteDriver(driverId);
+    if (selectedDriver === driverId) setSelectedDriver('auto');
+    loadFavorites();
+  };
+
+  // Lấy báo giá từ backend (/bookings/quote-hire) theo gói 'hourly' (Plan 1) hoặc 'trip' (Plan 2)
   useEffect(() => {
     let cancelled = false;
 
     getHireQuote({
-      hours,
+      hours: hireMode === 'trip' ? 0.5 : hours,
       startAt: date.toISOString(),
       pickup: pickupCoord,
       dropoff: destCoord,
       distanceKm: routeInfo?.distanceKm,
+      hireMode,
     }).then(({ data }) => {
       if (cancelled) return;
       if (data && data.fare != null) {
         setHireQuote({
+          hireMode: data.hireMode || hireMode,
           hours: data.hours,
           distanceKm: data.distanceKm,
           baseFare: data.baseFare,
@@ -144,9 +174,10 @@ export default function HireDriverScreen() {
           isEstimated: false,
         });
       } else {
-        const fallbackFare = calcClientHireFallback(hours, routeInfo?.distanceKm);
+        const fallbackFare = calcClientHireFallback(hours, routeInfo?.distanceKm, hireMode);
         setHireQuote({
-          hours,
+          hireMode,
+          hours: hireMode === 'trip' ? 0.5 : hours,
           distanceKm: routeInfo?.distanceKm ?? null,
           baseFare: fallbackFare,
           multiplier: 1.0,
@@ -160,9 +191,9 @@ export default function HireDriverScreen() {
     return () => {
       cancelled = true;
     };
-  }, [hours, date, pickupCoord, destCoord, routeInfo?.distanceKm]);
+  }, [hours, hireMode, date, pickupCoord, destCoord, routeInfo?.distanceKm]);
 
-  const currentPrice = hireQuote?.fare ?? calcClientHireFallback(hours, routeInfo?.distanceKm);
+  const currentPrice = hireQuote?.fare ?? calcClientHireFallback(hours, routeInfo?.distanceKm, hireMode);
   const isEstimatedPrice = hireQuote ? hireQuote.isEstimated : true;
 
   // GPS làm điểm đón mặc định
@@ -264,16 +295,16 @@ export default function HireDriverScreen() {
       return;
     }
 
-    const allDrivers = [...nearbyDrivers, ...favoriteDrivers];
     const driver = selectedDriver !== 'auto'
-      ? allDrivers.find((d) => d.driver_id === selectedDriver)
+      ? favoriteDrivers.find((d) => d.driver_id === selectedDriver)
       : null;
-    const isPrivateFavorite = Boolean(driver && driver.is_favorite !== false && favoriteDrivers.some((f) => f.driver_id === driver.driver_id));
     const localEstimatedPrice = currentPrice;
+    const effectiveHours = hireMode === 'trip' ? 0.5 : hours;
 
     setIsLoading(true);
     const { data, error } = await createBooking({
       service_type: 'hire',
+      hire_mode: hireMode,
       pickup_address: pickup.trim(),
       dropoff_address: destination.trim(),
       pickup_lat: pickupCoord?.lat ?? null,
@@ -282,11 +313,12 @@ export default function HireDriverScreen() {
       dropoff_lng: destCoord?.lng ?? null,
       scheduled_at: date.toISOString(),
       startAt: date.toISOString(),
-      hours,
+      hours: effectiveHours,
       payment_method: paymentMethod,
-      ...(isPrivateFavorite ? { preferred_driver_id: driver.driver_id } : {}),
+      ...(driver ? { preferred_driver_id: driver.driver_id } : {}),
       details: {
-        hours,
+        hours: effectiveHours,
+        hire_mode: hireMode,
         driver_name: driver?.full_name ?? null,
         driver_license: driver ? (VEHICLE_LABEL[driver.vehicle_type] ?? 'Tài xế đối tác') : null,
         support: {
@@ -447,136 +479,213 @@ export default function HireDriverScreen() {
           </View>
         </View>
 
-        {/* Khối Chọn thời gian thuê (số giờ) */}
+        {/* Khối Gói thuê tài xế (Plan 1 Hybrid theo giờ + Plan 2 Đi 1 chuyến A -> B) */}
         <View style={styles.hoursSection}>
           <View style={styles.hoursHeader}>
             <View style={styles.hoursHeaderLeft}>
-              <Ionicons name="time-outline" size={20} color="#0047FF" />
-              <Text style={styles.hoursHeaderTitle}>Thời gian thuê</Text>
+              <Ionicons name="options-outline" size={20} color="#0047FF" />
+              <Text style={styles.hoursHeaderTitle}>Hình thức thuê</Text>
             </View>
-            <Text style={styles.hoursMinNote}>Tối thiểu 30 phút</Text>
+            <Text style={styles.hoursMinNote}>
+              {hireMode === 'trip' ? 'Không cần chọn giờ' : 'Tối thiểu 30 phút'}
+            </Text>
           </View>
 
-          <View style={styles.hoursRow}>
-            {/* Bộ tăng/giảm giờ bước 0.5h */}
-            <View style={styles.stepperContainer}>
-              <TouchableOpacity
-                style={[styles.stepBtn, hours <= 0.5 && styles.stepBtnDisabled]}
-                onPress={() => setHours((h) => Math.max(0.5, Math.round((h - 0.5) * 10) / 10))}
-                disabled={hours <= 0.5}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="remove" size={18} color={hours <= 0.5 ? '#94A3B8' : '#0047FF'} />
-              </TouchableOpacity>
-              <Text style={styles.hoursValueText}>{formatDuration(hours)}</Text>
-              <TouchableOpacity
-                style={styles.stepBtn}
-                onPress={() => setHours((h) => Math.round((h + 0.5) * 10) / 10)}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="add" size={18} color="#0047FF" />
-              </TouchableOpacity>
-            </View>
-
-            {/* Các nút chọn nhanh */}
-            <View style={styles.quickChipsRow}>
-              {[0.5, 1, 2, 4].map((chipHours) => (
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+            {[
+              { key: 'hourly', title: 'Thuê theo giờ / ngày', sub: '120k/h + sàn km' },
+              { key: 'trip', title: 'Đi 1 chuyến (A → B)', sub: 'Tính theo km lộ trình' },
+            ].map((opt) => {
+              const active = hireMode === opt.key;
+              return (
                 <TouchableOpacity
-                  key={chipHours}
-                  style={[styles.hourChip, hours === chipHours && styles.hourChipActive]}
-                  onPress={() => setHours(chipHours)}
+                  key={opt.key}
+                  onPress={() => setHireMode(opt.key)}
+                  activeOpacity={0.8}
+                  style={{
+                    flex: 1,
+                    paddingVertical: 10,
+                    paddingHorizontal: 10,
+                    borderRadius: 12,
+                    borderWidth: 1.5,
+                    borderColor: active ? '#0047FF' : '#E2E8F0',
+                    backgroundColor: active ? '#EFF6FF' : '#FFFFFF',
+                  }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: active ? '#0047FF' : '#1E293B' }}>
+                    {opt.title}
+                  </Text>
+                  <Text style={{ fontSize: 11, color: '#64748B', marginTop: 2 }}>{opt.sub}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {hireMode === 'hourly' ? (
+            <View style={styles.hoursRow}>
+              <View style={styles.stepperContainer}>
+                <TouchableOpacity
+                  style={[styles.stepBtn, hours <= 0.5 && styles.stepBtnDisabled]}
+                  onPress={() => setHours((h) => Math.max(0.5, Math.round((h - 0.5) * 10) / 10))}
+                  disabled={hours <= 0.5}
                   activeOpacity={0.7}
                 >
-                  <Text style={[styles.hourChipText, hours === chipHours && styles.hourChipTextActive]}>
-                    {chipHours}h
-                  </Text>
+                  <Ionicons name="remove" size={18} color={hours <= 0.5 ? '#94A3B8' : '#0047FF'} />
                 </TouchableOpacity>
-              ))}
+                <Text style={styles.hoursValueText}>{formatDuration(hours)}</Text>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => setHours((h) => Math.min(24, Math.round((h + 0.5) * 10) / 10))}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="add" size={18} color="#0047FF" />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.quickChipsRow}>
+                {[0.5, 1, 2, 4, 8].map((chipHours) => (
+                  <TouchableOpacity
+                    key={chipHours}
+                    style={[styles.hourChip, hours === chipHours && styles.hourChipActive]}
+                    onPress={() => setHours(chipHours)}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.hourChipText, hours === chipHours && styles.hourChipTextActive]}>
+                      {chipHours === 8 ? '8h (Ngày)' : `${chipHours}h`}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          </View>
-        </View>
-
-        {/* Tab switch */}
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'nearest' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('nearest')}
-          >
-            <Text style={[styles.tabText, activeTab === 'nearest' && styles.tabTextActive]}>
-              Tài xế gần nhất
+          ) : (
+            <Text style={{ fontSize: 12, color: '#475569', lineHeight: 17 }}>
+              Mở cửa 90.000đ (2 km đầu), km 3–15 tính 15.000đ/km, từ km 16 tính 12.000đ/km. Phù hợp đi tiệc về thẳng nhà.
             </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'favorite' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('favorite')}
-          >
-            <Text style={[styles.tabText, activeTab === 'favorite' && styles.tabTextActive]}>
-              Tài xế yêu thích
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Danh sách tài xế thật từ Supabase */}
-        <View style={styles.driverList}>
-          {activeTab === 'nearest' && (
-            <TouchableOpacity
-              style={[styles.driverCard, selectedDriver === 'auto' && styles.driverCardSelected]}
-              onPress={() => setSelectedDriver('auto')}
-              activeOpacity={0.8}
-            >
-              <View style={styles.badgePropose}>
-                <Text style={styles.badgeText}>Đề xuất</Text>
-              </View>
-              <View style={[styles.avatar, { backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' }]}>
-                <Ionicons name="flash" size={20} color="#0047FF" />
-              </View>
-              <View style={styles.driverInfo}>
-                <Text style={styles.driverName}>Điều phối tự động gần bạn nhất</Text>
-                <Text style={styles.licenseText}>
-                  {nearbyDrivers.length > 0
-                    ? `Có ${nearbyDrivers.length} tài xế đang trực tuyến sẵn sàng nhận cuốc`
-                    : 'Hệ thống sẽ tự tìm tài xế DrivePlus phù hợp nhất'}
-                </Text>
-              </View>
-            </TouchableOpacity>
           )}
+        </View>
+
+        {/* Tài xế: Điều phối tự động hoặc Tài xế yêu thích (nhập mã DP...) */}
+        <Text style={styles.sectionTitle}>Chọn tài xế</Text>
+        <View style={styles.driverList}>
+          <TouchableOpacity
+            style={[styles.driverCard, selectedDriver === 'auto' && styles.driverCardSelected]}
+            onPress={() => setSelectedDriver('auto')}
+            activeOpacity={0.8}
+          >
+            <View style={styles.badgePropose}>
+              <Text style={styles.badgeText}>Đề xuất</Text>
+            </View>
+            <View style={[styles.avatar, { backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' }]}>
+              <Ionicons name="flash" size={20} color="#0047FF" />
+            </View>
+            <View style={styles.driverInfo}>
+              <Text style={styles.driverName}>Điều phối tự động gần bạn</Text>
+              <Text style={styles.licenseText}>
+                Hệ thống tự kết nối tài xế DrivePlus phù hợp nhất quanh điểm đón
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          {/* Khối nhập mã tài xế yêu thích */}
+          <View
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderRadius: 14,
+              padding: 12,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+            }}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+              <Ionicons name="heart" size={16} color="#EF4444" />
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#0F172A' }}>
+                Tài xế yêu thích (Đặt riêng theo mã)
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <TextInput
+                value={driverCodeInput}
+                onChangeText={(t) => {
+                  setDriverCodeInput(t.toUpperCase());
+                  if (codeFeedback.text) setCodeFeedback({ type: '', text: '' });
+                }}
+                placeholder="Nhập mã tài xế (VD: DP7K3M)"
+                placeholderTextColor="#94A3B8"
+                autoCapitalize="characters"
+                style={{
+                  flex: 1,
+                  height: 40,
+                  backgroundColor: '#F8FAFC',
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  fontSize: 13,
+                  color: '#0F172A',
+                }}
+              />
+              <TouchableOpacity
+                onPress={handleAddFavoriteCode}
+                disabled={addingCode}
+                style={{
+                  height: 40,
+                  paddingHorizontal: 14,
+                  backgroundColor: '#0047FF',
+                  borderRadius: 10,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: addingCode ? 0.6 : 1,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }}>
+                  {addingCode ? 'Đang lưu...' : 'Thêm mã'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {codeFeedback.text ? (
+              <Text
+                style={{
+                  fontSize: 12,
+                  fontWeight: '600',
+                  marginTop: 6,
+                  color: codeFeedback.type === 'error' ? '#DC2626' : '#16A34A',
+                }}
+              >
+                {codeFeedback.text}
+              </Text>
+            ) : null}
+          </View>
 
           {loadingDrivers ? (
-            <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 12, fontSize: 13 }}>
-              Đang tải danh sách tài xế trực tuyến...
+            <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 10, fontSize: 13 }}>
+              Đang tải tài xế yêu thích...
             </Text>
-          ) : (activeTab === 'nearest' ? nearbyDrivers : favoriteDrivers).length === 0 ? (
-            <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 12, fontSize: 13 }}>
-              {activeTab === 'favorite'
-                ? 'Bạn chưa lưu tài xế yêu thích nào (nhập mã tài xế ở Trang chủ).'
-                : 'Hiện chưa có tài xế nào gần đây, hệ thống sẽ điều phối khi có tài xế trực tuyến.'}
+          ) : favoriteDrivers.length === 0 ? (
+            <Text style={{ textAlign: 'center', color: '#64748B', paddingVertical: 8, fontSize: 12 }}>
+              Chưa có tài xế yêu thích. Hãy nhập mã tài xế ở trên hoặc ngoài Trang chủ để đặt riêng.
             </Text>
           ) : (
-            (activeTab === 'nearest' ? nearbyDrivers : favoriteDrivers).map((item) => {
+            favoriteDrivers.map((item) => {
               const isSelected = selectedDriver === item.driver_id;
-              const isFav = activeTab === 'favorite' || item.is_favorite;
-              const distLabel = item.distance_km != null ? `${Number(item.distance_km).toFixed(1)}km` : 'Trực tuyến';
-              const etaMin = item.distance_km != null ? Math.max(1, Math.round((Number(item.distance_km) / 25) * 60)) : null;
-
               return (
                 <TouchableOpacity
                   key={item.driver_id}
                   style={[styles.driverCard, isSelected && styles.driverCardSelected]}
-                  onPress={() => setSelectedDriver(isFav ? item.driver_id : 'auto')}
+                  onPress={() => setSelectedDriver(item.driver_id)}
                   activeOpacity={0.8}
                 >
-                  {isFav ? (
-                    <View style={styles.badgePropose}>
-                      <Text style={styles.badgeText}>Yêu thích</Text>
-                    </View>
-                  ) : null}
+                  <View style={styles.badgePropose}>
+                    <Text style={styles.badgeText}>Yêu thích</Text>
+                  </View>
 
-                  <View style={[styles.avatar, { backgroundColor: '#F1F5F9', alignItems: 'center', justifyContent: 'center' }]}>
-                    <Ionicons name="person" size={20} color="#475569" />
+                  <View style={[styles.avatar, { backgroundColor: '#FEF2F2', alignItems: 'center', justifyContent: 'center' }]}>
+                    <Ionicons name="person" size={20} color="#EF4444" />
                   </View>
 
                   <View style={styles.driverInfo}>
-                    <Text style={styles.driverName}>{item.full_name || 'Tài xế DrivePlus'}</Text>
+                    <Text style={styles.driverName}>
+                      {item.full_name || 'Tài xế DrivePlus'} ({item.driver_code})
+                    </Text>
                     <View style={styles.metaRow}>
                       <FontAwesome name="star" size={13} color="#F59E0B" />
                       <Text style={styles.ratingText}>
@@ -585,21 +694,25 @@ export default function HireDriverScreen() {
                       <Text style={styles.metaDot}>•</Text>
                       <Text style={styles.licenseText}>
                         {item.completed_trips != null ? `${item.completed_trips} chuyến` : 'Đối tác'}
-                        {!isFav ? ' • Điều phối tự động' : ''}
                       </Text>
                     </View>
                   </View>
 
                   <View style={styles.distanceCol}>
-                    {etaMin != null ? (
-                      <View style={styles.etaRow}>
-                        <Text style={styles.etaTime}>{etaMin}</Text>
-                        <Text style={styles.etaUnit}>phút</Text>
-                      </View>
-                    ) : null}
-                    <Text style={styles.distanceText}>
-                      {item.distance_km != null ? `cách ${distLabel}` : item.is_online ? 'Đang online' : 'Ngoại tuyến'}
+                    <Text
+                      style={[
+                        styles.distanceText,
+                        { color: item.is_online ? '#16A34A' : '#94A3B8', fontWeight: '700' },
+                      ]}
+                    >
+                      {item.is_online ? 'Trực tuyến' : 'Ngoại tuyến'}
                     </Text>
+                    <TouchableOpacity
+                      onPress={() => handleRemoveFavorite(item.driver_id)}
+                      style={{ marginTop: 4 }}
+                    >
+                      <Text style={{ fontSize: 11, color: '#DC2626', fontWeight: '600' }}>Xóa</Text>
+                    </TouchableOpacity>
                   </View>
                 </TouchableOpacity>
               );
@@ -703,16 +816,43 @@ export default function HireDriverScreen() {
               </TouchableOpacity>
             </View>
 
-            <DateTimePicker
-              value={tempDate}
-              mode={pickerMode}
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              onChange={handlePickerChange}
-              locale="vi-VN"
-              textColor="#000000"
-              themeVariant="light"
-              style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
-            />
+            {Platform.OS === 'web' ? (
+              <View style={{ padding: 16 }}>
+                <input
+                  type={pickerMode === 'date' ? 'date' : 'time'}
+                  value={
+                    pickerMode === 'date'
+                      ? `${tempDate.getFullYear()}-${String(tempDate.getMonth() + 1).padStart(2, '0')}-${String(tempDate.getDate()).padStart(2, '0')}`
+                      : `${String(tempDate.getHours()).padStart(2, '0')}:${String(tempDate.getMinutes()).padStart(2, '0')}`
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const next = new Date(tempDate);
+                    if (pickerMode === 'date') {
+                      const [y, m, d] = val.split('-').map(Number);
+                      if (y && m && d) next.setFullYear(y, m - 1, d);
+                    } else {
+                      const [hh, mm] = val.split(':').map(Number);
+                      if (!isNaN(hh) && !isNaN(mm)) next.setHours(hh, mm, 0, 0);
+                    }
+                    setTempDate(next);
+                  }}
+                  style={{ width: '100%', padding: 12, fontSize: 16, borderRadius: 8, border: '1px solid #CBD5E1' }}
+                />
+              </View>
+            ) : (
+              <DateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={handlePickerChange}
+                locale="vi-VN"
+                textColor="#000000"
+                themeVariant="light"
+                style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
+              />
+            )}
           </View>
         </View>
       </Modal>
@@ -722,7 +862,11 @@ export default function HireDriverScreen() {
         <View style={styles.priceRow}>
           <View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.priceLabel}>Tổng chi phí ({formatDuration(hours)})</Text>
+              <Text style={styles.priceLabel}>
+                {hireMode === 'trip'
+                  ? `Tổng chi phí (Theo chuyến${routeInfo?.distanceKm ? ` • ${routeInfo.distanceKm} km` : ''})`
+                  : `Tổng chi phí (${formatDuration(hours)})`}
+              </Text>
               {isEstimatedPrice && (
                 <Text style={{ fontSize: 11, color: '#F59E0B', fontWeight: '600' }}>
                   Giá ước tính

@@ -25,16 +25,44 @@ export const getMaintenanceCenters = async () => {
   return { data: CENTERS, error: null };
 };
 
-// Tạo lịch bảo dưỡng (user_id và status do database tự xử lý theo RLS)
-export const createMaintenanceAppointment = (appointment) =>
-  supabase
+// Tạo lịch bảo dưỡng / đăng kiểm (user_id và status do database tự xử lý theo RLS)
+export const createMaintenanceAppointment = async (appointment) => {
+  const payload = {
+    payment_method: 'cash',
+    ...appointment,
+  };
+
+  const res = await supabase
     .from('maintenance_appointments')
-    .insert({
-      payment_method: 'cash',
-      ...appointment,
-    })
+    .insert(payload)
     .select()
     .single();
+
+  if (!res.error) return res;
+
+  // Fallback nếu Supabase chưa chạy 033_inspection_details.sql
+  const msg = String(res.error.message || '').toLowerCase();
+  if (
+    msg.includes('inspection_details') ||
+    msg.includes('center_latitude') ||
+    msg.includes('center_longitude') ||
+    msg.includes('schema cache')
+  ) {
+    const {
+      inspection_details: _omit1,
+      center_latitude: _omit2,
+      center_longitude: _omit3,
+      ...legacyPayload
+    } = payload;
+    return supabase
+      .from('maintenance_appointments')
+      .insert(legacyPayload)
+      .select()
+      .single();
+  }
+
+  return res;
+};
 
 // Lấy các yêu cầu bảo dưỡng của người đang đăng nhập (RLS tự lọc theo user)
 export const getMyMaintenanceAppointments = () =>

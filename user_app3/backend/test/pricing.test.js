@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   calcFare,
   calcHireFare,
+  calcHireTripFare,
   DEFAULT_RULES,
   DEFAULT_HIRE_RULE,
 } from '../src/services/pricing.js';
@@ -304,4 +305,12 @@ test('calcHireFare: áp dụng giá sàn theo quãng đường để chuyến d�
   // 10 km, 4h -> tiền giờ 480.000đ > sàn km 156.000đ -> giữ 480.000đ
   const res4h = calcHireFare(DEFAULT_HIRE_RULE, 4, [], new Date('2026-10-23T05:00:00Z'), 10);
   assert.equal(res4h.fare, 480000);
+});
+
+test('calcHireTripFare: gói thuê theo chuyến A->B', () => {
+  assert.equal(calcHireTripFare(1.5, [], new Date('2026-10-23T05:00:00Z')).fare, 90000);
+  // 10 km: 90.000 + 8 * 15.000 = 210.000
+  assert.equal(calcHireTripFare(10, [], new Date('2026-10-23T05:00:00Z')).fare, 210000);
+  // 20 km: 90.000 + 13 * 15.000 + 5 * 12.000 = 345.000
+  assert.equal(calcHireTripFare(20, [], new Date('2026-10-23T05:00:00Z')).fare, 345000);
 });

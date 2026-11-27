@@ -18,6 +18,21 @@ export interface MaintenanceRow {
   vehicle_name?: string | null
   license_plate?: string | null
   registration_year?: number | null
+  last_maintenance?: string | null
+  inspection_details?: {
+    vehicle_group?: string
+    vehicle_group_label?: string
+    plate_color?: string
+    plate_color_label?: string
+    expiry_status?: string
+    expiry_status_label?: string
+    expiry_date?: string | null
+    documents?: string[]
+    document_labels?: string[]
+    addons?: string[]
+    addon_labels?: string[]
+    customer_note?: string | null
+  } | null
   pickup_address?: string | null
   pickup_latitude?: number | null
   pickup_longitude?: number | null

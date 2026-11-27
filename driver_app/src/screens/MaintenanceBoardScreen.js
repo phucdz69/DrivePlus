@@ -84,9 +84,15 @@ export default function MaintenanceBoardScreen() {
     return (
       <Card>
         <View style={styles.cardTop}>
-          <View style={styles.tag}>
-            <Ionicons name={isInspection ? 'document-text' : 'construct'} size={14} color={colors.warning} />
-            <Text style={styles.tagText}>{isInspection ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe'}</Text>
+          <View style={[styles.tag, isInspection && { backgroundColor: '#EFF6FF' }]}>
+            <Ionicons
+              name={isInspection ? 'document-text' : 'construct'}
+              size={14}
+              color={isInspection ? colors.blue600 : colors.warning}
+            />
+            <Text style={[styles.tagText, isInspection && { color: colors.blue600 }]}>
+              {isInspection ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe'}
+            </Text>
           </View>
           <Text style={styles.time}>{formatTime(item.scheduled_at)}</Text>
         </View>
@@ -110,7 +116,9 @@ export default function MaintenanceBoardScreen() {
 
         {item.note ? (
           <>
-            <Text style={styles.label}>YÊU CẦU CỦA KHÁCH</Text>
+            <Text style={styles.label}>
+              {isInspection ? 'HỒ SƠ ĐĂNG KIỂM' : 'YÊU CẦU CỦA KHÁCH'}
+            </Text>
             <Text style={styles.value} numberOfLines={3}>
               {item.note}
             </Text>

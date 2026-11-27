@@ -68,22 +68,23 @@ test('gộp, lọc và nhóm lịch sử theo ngày', () => {
   const jobs = [
     { id: 'm1', service_type: 'periodic', status: 'completed', driver_stage: 'delivered', updated_at: at(1, 9), transport_fee: 40000, pickup_address: 'C', center_name: 'Center' },
     { id: 'm2', service_type: 'inspection', status: 'cancelled', driver_stage: null, updated_at: at(0, 8), pickup_address: 'D', center_name: 'Center' },
+    { id: 'm3', service_type: 'inspection', status: 'quoted', driver_stage: 'delivered', updated_at: at(0, 9), transport_fee: 150000, repair_quote: 300000, pickup_address: 'E', center_name: 'Center' },
   ];
   const items = mergeHistory([trip('1', 0, 50000), trip('2', 2, 60000, 'cancelled')], jobs);
-  assert.equal(items.length, 4);
+  assert.equal(items.length, 5);
   assert.ok(items[0].time >= items[1].time);
 
   assert.equal(filterHistory(items, 'completed').length, 2);
   assert.equal(filterHistory(items, 'cancelled').length, 2);
-  assert.equal(filterHistory(items, 'all').length, 4);
+  assert.equal(filterHistory(items, 'all').length, 5);
 
   const summary = summarizeHistory(items);
-  assert.deepEqual(summary, { total: 4, completed: 2, cancelled: 2, income: 90000 });
+  assert.deepEqual(summary, { total: 5, completed: 2, cancelled: 3, income: 90000 });
 
   const groups = groupByDay(items, NOW);
   assert.equal(groups[0].title, 'Hôm nay');
   assert.equal(groups[1].title, 'Hôm qua');
-  assert.equal(groups[0].items.length, 2);
+  assert.equal(groups[0].items.length, 3);
 });
 
 test('số liệu lời mời', () => {

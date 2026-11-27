@@ -40,12 +40,13 @@ const SummaryRow = ({ icon, title, value }) => (
 export default function MaintenanceConfirmScreen() {
   const navigation = useNavigation();
   const { params = {} } = useRoute();
+  const isInspection = params.serviceType === 'inspection';
+  const insp = params.inspectionDetails || null;
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [isLoading, setIsLoading] = useState(false);
 
   const requiredParams = [
     params.vehicleMake,
-    params.vehicleType,
     params.vehicleName,
     params.licensePlate,
     params.centerId,
@@ -53,6 +54,7 @@ export default function MaintenanceConfirmScreen() {
     params.phone,
     params.pickupAddress,
     params.scheduledAt,
+    ...(isInspection ? [] : [params.vehicleType]),
   ];
   const hasRequiredParams = requiredParams.every(Boolean);
 
@@ -67,18 +69,25 @@ export default function MaintenanceConfirmScreen() {
 
   const handleConfirm = async () => {
     if (!hasRequiredParams) {
-      showAlert('Thiếu thông tin', 'Vui lòng quay lại kiểm tra thông tin yêu cầu bảo dưỡng.');
+      showAlert(
+        'Thiếu thông tin',
+        isInspection
+          ? 'Vui lòng quay lại kiểm tra thông tin hồ sơ đăng kiểm.'
+          : 'Vui lòng quay lại kiểm tra thông tin yêu cầu bảo dưỡng.'
+      );
       return;
     }
 
     setIsLoading(true);
     try {
       const { error } = await createMaintenanceAppointment({
-        service_type: params.serviceType === 'inspection' ? 'inspection' : 'periodic',
+        service_type: isInspection ? 'inspection' : 'periodic',
         status: 'pending',
         center_id: params.centerId,
         center_name: params.centerName,
         center_address: params.centerAddress,
+        center_latitude: params.centerLatitude ?? null,
+        center_longitude: params.centerLongitude ?? null,
         customer_name: params.fullName,
         customer_phone: params.phone,
         car_model: `${params.vehicleMake} ${params.vehicleName}`,
@@ -94,7 +103,14 @@ export default function MaintenanceConfirmScreen() {
         vehicle_name: params.vehicleName,
         license_plate: params.licensePlate,
         registration_year: params.registrationYear,
-        last_maintenance: params.lastMaintenance,
+        last_maintenance: isInspection ? null : params.lastMaintenance,
+        inspection_details: isInspection
+          ? {
+              ...(insp || {}),
+              center_lat: params.centerLatitude ?? insp?.center_lat ?? null,
+              center_lng: params.centerLongitude ?? insp?.center_lng ?? null,
+            }
+          : null,
         pickup_address: params.pickupAddress,
         pickup_latitude: params.pickupLatitude,
         pickup_longitude: params.pickupLongitude,
@@ -111,14 +127,19 @@ export default function MaintenanceConfirmScreen() {
 
         showAlert(
           isInsufficient ? 'Số dư ví không đủ' : 'Gửi yêu cầu thất bại',
-          error.message || 'Có lỗi xảy ra khi gửi yêu cầu bảo dưỡng.'
+          error.message ||
+            (isInspection
+              ? 'Có lỗi xảy ra khi gửi yêu cầu đăng kiểm.'
+              : 'Có lỗi xảy ra khi gửi yêu cầu bảo dưỡng.')
         );
         return;
       }
 
       showAlert(
         'Đã gửi yêu cầu',
-        'DrivePlus sẽ xác nhận phí nhận và giao xe với bạn.',
+        isInspection
+          ? 'Yêu cầu đăng kiểm hộ đã được gửi. Tài xế sẽ liên hệ nhận xe và báo chi tiết lệ phí trạm + phí đưa đón.'
+          : 'DrivePlus sẽ xác nhận phí nhận và giao xe với bạn.',
         () => goHome(navigation)
       );
     } catch (error) {
@@ -158,9 +179,7 @@ export default function MaintenanceConfirmScreen() {
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <Text style={styles.cardTitle}>
-            {params.serviceType === 'inspection'
-              ? 'Thông tin xe và đăng kiểm'
-              : 'Thông tin xe và bảo dưỡng'}
+            {isInspection ? 'Hồ sơ xe & đăng kiểm' : 'Thông tin xe và bảo dưỡng'}
           </Text>
           <SummaryRow
             icon="car-outline"
@@ -169,19 +188,62 @@ export default function MaintenanceConfirmScreen() {
           />
           <SummaryRow
             icon="card-outline"
-            title="BIỂN SỐ • NĂM ĐĂNG KÝ"
-            value={`${params.licensePlate} • ${params.registrationYear}`}
+            title={isInspection ? 'BIỂN SỐ • LOẠI BIỂN • ĐỜI XE' : 'BIỂN SỐ • NĂM ĐĂNG KÝ'}
+            value={
+              isInspection
+                ? `${params.licensePlate} • ${insp?.plate_color_label || 'Biển trắng'} • ${params.registrationYear}`
+                : `${params.licensePlate} • ${params.registrationYear}`
+            }
           />
-          <SummaryRow
-            icon="build-outline"
-            title="BẢO DƯỠNG GẦN NHẤT"
-            value={params.lastMaintenance}
-          />
-          <SummaryRow icon="chatbox-ellipses-outline" title="YÊU CẦU" value={params.serviceRequest} />
+          {isInspection ? (
+            <>
+              <SummaryRow
+                icon="calendar-number-outline"
+                title="TÌNH TRẠNG & HẠN TEM"
+                value={`${insp?.expiry_status_label || 'Đăng kiểm định kỳ'}${insp?.expiry_date ? ` (${insp.expiry_date})` : ''}`}
+              />
+              {Array.isArray(insp?.document_labels) && insp.document_labels.length > 0 ? (
+                <SummaryRow
+                  icon="folder-open-outline"
+                  title="GIẤY TỜ SẴN CÓ"
+                  value={insp.document_labels.join(', ')}
+                />
+              ) : null}
+              {Array.isArray(insp?.addon_labels) && insp.addon_labels.length > 0 ? (
+                <SummaryRow
+                  icon="add-circle-outline"
+                  title="HỖ TRỢ THÊM"
+                  value={insp.addon_labels.join(', ')}
+                />
+              ) : null}
+              {insp?.customer_note ? (
+                <SummaryRow
+                  icon="chatbox-ellipses-outline"
+                  title="GHI CHÚ KHÁCH HÀNG"
+                  value={insp.customer_note}
+                />
+              ) : null}
+            </>
+          ) : (
+            <>
+              <SummaryRow
+                icon="build-outline"
+                title="BẢO DƯỠNG GẦN NHẤT"
+                value={params.lastMaintenance}
+              />
+              <SummaryRow
+                icon="chatbox-ellipses-outline"
+                title="YÊU CẦU"
+                value={params.serviceRequest}
+              />
+            </>
+          )}
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Cơ sở và nhận xe</Text>
+          <Text style={styles.cardTitle}>
+            {isInspection ? 'Trung tâm đăng kiểm & nhận xe' : 'Cơ sở và nhận xe'}
+          </Text>
           <SummaryRow
             icon="business-outline"
             title={params.centerName}
@@ -213,9 +275,9 @@ export default function MaintenanceConfirmScreen() {
         <View style={styles.notice}>
           <Ionicons name="information-circle-outline" size={20} color="#1D4ED8" />
           <Text style={styles.noticeText}>
-            Đây là yêu cầu kết nối, chưa phải xác nhận sửa chữa. DrivePlus sẽ xác nhận phí nhận
-            và giao xe. Cơ sở sẽ kiểm tra rồi gửi báo giá; chỉ sửa sau khi bạn đồng ý. Tiền sửa
-            chữa được thanh toán trực tiếp cho cơ sở.
+            {isInspection
+              ? 'Tổng chi phí gồm 2 khoản minh bạch: (1) Phí nhận, giao xe & làm thủ tục hộ; (2) Lệ phí kiểm định + phí đường bộ theo biên lai thực tế tại trạm. Tài xế sẽ gửi báo giá để bạn duyệt trước khi hoàn tất thanh toán.'
+              : 'Đây là yêu cầu kết nối, chưa phải xác nhận sửa chữa. DrivePlus sẽ xác nhận phí nhận và giao xe. Cơ sở sẽ kiểm tra rồi gửi báo giá; chỉ sửa sau khi bạn đồng ý. Tiền sửa chữa được thanh toán trực tiếp cho cơ sở.'}
           </Text>
         </View>
       </ScrollView>

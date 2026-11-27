@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -18,10 +18,18 @@ import { styles } from './WalletScreen.styles';
 import { getMyWallet, getMyWalletTransactions, topupDemo } from '../services/walletService';
 import { formatPrice } from '../utils/pricing';
 
-const QUICK_AMOUNTS = [50000, 100000, 200000, 500000];
+const QUICK_AMOUNTS = [100000, 500000, 2000000, 5000000];
+
+const showAlert = (title, message) => {
+  if (Platform.OS === 'web') {
+    window.alert(message ? `${title}\n\n${message}` : title);
+    return;
+  }
+  Alert.alert(title, message);
+};
 
 const comingSoon = () =>
-  Alert.alert('Thông báo', 'Tính năng rút tiền đang được phát triển.');
+  showAlert('Thông báo', 'Tính năng rút tiền đang được phát triển.');
 
 const formatAmount = (n) => `${n > 0 ? '+' : ''}${formatPrice(n)}`;
 
@@ -57,6 +65,7 @@ export default function WalletScreen() {
   const [isTopupLoading, setIsTopupLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [customAmount, setCustomAmount] = useState('');
+  const amountInputRef = useRef(null);
 
   const loadWalletData = async () => {
     setErrorMsg('');
@@ -97,10 +106,10 @@ export default function WalletScreen() {
   const handleTopup = async () => {
     const rawVal = customAmount.replace(/\D/g, '');
     const amount = Number(rawVal);
-    if (!amount || amount < 1000 || amount > 5000000) {
-      Alert.alert(
+    if (!amount || amount < 1000 || amount > 1000000000) {
+      showAlert(
         'Số tiền không hợp lệ',
-        'Vui lòng chọn hoặc nhập số tiền nạp mô phỏng từ 1.000đ đến 5.000.000đ.'
+        'Vui lòng chọn hoặc nhập số tiền nạp mô phỏng từ 1.000đ đến 1.000.000.000đ.'
       );
       return;
     }
@@ -110,7 +119,7 @@ export default function WalletScreen() {
     setIsTopupLoading(false);
 
     if (error) {
-      Alert.alert(
+      showAlert(
         'Nạp tiền thất bại',
         error.message || 'Có lỗi xảy ra khi nạp tiền mô phỏng.'
       );
@@ -118,7 +127,7 @@ export default function WalletScreen() {
     }
 
     setCustomAmount('');
-    Alert.alert(
+    showAlert(
       'Nạp tiền thành công',
       `Đã nạp ${formatPrice(amount)} vào ví mô phỏng.\nSố dư mới: ${formatPrice(newBalance)}.`
     );
@@ -189,8 +198,7 @@ export default function WalletScreen() {
           <TouchableOpacity
             style={styles.balanceBtn}
             onPress={() => {
-              // Focus vào mức nạp nhanh 100k
-              handleSelectQuickAmount(100000);
+              amountInputRef.current?.focus?.();
             }}
             activeOpacity={0.8}
           >
@@ -215,7 +223,7 @@ export default function WalletScreen() {
           <Text style={styles.topupTitle}>Nạp tiền mô phỏng</Text>
         </View>
         <Text style={styles.topupDesc}>
-          Chọn mức nạp nhanh hoặc nhập số tiền (1.000đ – 5.000.000đ)
+          Chọn mức nạp nhanh hoặc nhập số tiền bất kỳ vào ô bên dưới (1.000đ – 1.000.000.000đ)
         </Text>
 
         {/* Các mức chọn nhanh */}
@@ -242,13 +250,14 @@ export default function WalletScreen() {
           })}
         </View>
 
-        {/* Ô nhập số tiền khác */}
+        {/* Ô nhập số tiền bất kỳ */}
         <View style={styles.inputRow}>
           <TextInput
+            ref={amountInputRef}
             style={styles.amountInput}
             value={customAmount}
             onChangeText={setCustomAmount}
-            placeholder="Hoặc nhập số tiền khác (VNĐ)..."
+            placeholder="Nhập số tiền bất kỳ (VNĐ)..."
             placeholderTextColor="#94A3B8"
             keyboardType="number-pad"
             editable={!isTopupLoading}

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { calcFare, calcHireFare, getPricingConfig, getHirePricingConfig } from '../services/pricing.js';
+import { calcFare, calcHireFare, calcHireTripFare, getPricingConfig, getHirePricingConfig } from '../services/pricing.js';
 
 // Giới hạn thời gian thuê tài xế tối đa (giờ)
 export const MAX_HIRE_HOURS = 24;
@@ -206,6 +206,7 @@ const ALLOWED_DETAIL_KEYS = [
   'bulky_luggage',
   'parking_fee_included',
   'hours',
+  'hire_mode',
   'mock_driver_id',
   'driver_name',
   'driver_license',
@@ -323,7 +324,8 @@ export function bookingsRouter(goong, admin) {
       let scheduleTime = new Date();
 
       if (serviceType === 'hire_driver') {
-        const rawHours = req.body?.hours ?? req.body?.details?.hours;
+        const hireMode = (req.body?.hire_mode || req.body?.details?.hire_mode) === 'trip' ? 'trip' : 'hourly';
+        const rawHours = req.body?.hours ?? req.body?.details?.hours ?? (hireMode === 'trip' ? 0.5 : null);
         const parsedHours = Number(rawHours);
         if (rawHours == null || isNaN(parsedHours) || parsedHours <= 0) {
           return res.status(400).json({ error: 'Số giờ thuê không hợp lệ (phải là số > 0)' });
@@ -345,21 +347,23 @@ export function bookingsRouter(goong, admin) {
           getPricingConfig(admin),
         ]);
 
-        const minHours = Number(hireRule.min_hours);
-        const stepMinutes = Number(hireRule.extra_step_minutes);
-        const stepHours = stepMinutes / 60;
+        if (hireMode === 'hourly') {
+          const minHours = Number(hireRule.min_hours);
+          const stepMinutes = Number(hireRule.extra_step_minutes);
+          const stepHours = stepMinutes / 60;
 
-        if (parsedHours < minHours) {
-          return res.status(400).json({
-            error: `Số giờ thuê tối thiểu là ${minHours} giờ (${Math.round(minHours * 60)} phút)`,
-          });
-        }
+          if (parsedHours < minHours) {
+            return res.status(400).json({
+              error: `Số giờ thuê tối thiểu là ${minHours} giờ (${Math.round(minHours * 60)} phút)`,
+            });
+          }
 
-        const steps = (parsedHours - minHours) / stepHours;
-        if (Math.abs(steps - Math.round(steps)) > 1e-6) {
-          return res.status(400).json({
-            error: `Số giờ thuê phải là bội số của ${stepHours} giờ (${stepMinutes} phút)`,
-          });
+          const steps = (parsedHours - minHours) / stepHours;
+          if (Math.abs(steps - Math.round(steps)) > 1e-6) {
+            return res.status(400).json({
+              error: `Số giờ thuê phải là bội số của ${stepHours} giờ (${stepMinutes} phút)`,
+            });
+          }
         }
 
         if (goong?.direction) {
@@ -381,7 +385,9 @@ export function bookingsRouter(goong, admin) {
           if (straightKm > 0) distanceKm = Math.round(straightKm * 1.25 * 10) / 10;
         }
 
-        const hireResult = calcHireFare(hireRule, parsedHours, pricingConfig.surges, scheduleTime, distanceKm);
+        const hireResult = hireMode === 'trip'
+          ? calcHireTripFare(distanceKm, pricingConfig.surges, scheduleTime)
+          : calcHireFare(hireRule, parsedHours, pricingConfig.surges, scheduleTime, distanceKm);
         estimatedPrice = hireResult.fare;
         multiplier = hireResult.multiplier;
         surgeNames = hireResult.surgeNames;
@@ -473,8 +479,10 @@ export function bookingsRouter(goong, admin) {
       }
 
       if (serviceType === 'hire_driver') {
-        const rawHours = req.body?.hours ?? req.body?.details?.hours;
+        const hireMode = (req.body?.hire_mode || req.body?.details?.hire_mode) === 'trip' ? 'trip' : 'hourly';
+        const rawHours = req.body?.hours ?? req.body?.details?.hours ?? (hireMode === 'trip' ? 0.5 : 0.5);
         details.hours = Number(rawHours);
+        details.hire_mode = hireMode;
       }
 
       details.multiplier = multiplier;
@@ -708,13 +716,14 @@ export function bookingsRouter(goong, admin) {
     }
   });
 
-  // Báo giá thuê tài xế theo giờ (kết hợp sàn tối thiểu theo quãng đường nếu có)
+  // Báo giá thuê tài xế theo giờ (Plan 1 Hybrid) hoặc theo chuyến A->B (Plan 2)
   r.post('/quote-hire', async (req, res) => {
     try {
-      const { hours, startAt, pickup, dropoff, distanceKm: bodyDistanceKm } = req.body ?? {};
+      const { hours, startAt, pickup, dropoff, distanceKm: bodyDistanceKm, hireMode: rawHireMode } = req.body ?? {};
+      const hireMode = rawHireMode === 'trip' ? 'trip' : 'hourly';
 
-      const parsedHours = Number(hours);
-      if (hours == null || isNaN(parsedHours) || parsedHours <= 0) {
+      const parsedHours = Number(hours ?? (hireMode === 'trip' ? 0.5 : NaN));
+      if (isNaN(parsedHours) || parsedHours <= 0) {
         return res.status(400).json({ error: 'Số giờ thuê không hợp lệ (phải là số > 0)' });
       }
 
@@ -728,21 +737,23 @@ export function bookingsRouter(goong, admin) {
         getPricingConfig(admin),
       ]);
 
-      const minHours = Number(rule.min_hours);
-      const stepMinutes = Number(rule.extra_step_minutes);
-      const stepHours = stepMinutes / 60;
+      if (hireMode === 'hourly') {
+        const minHours = Number(rule.min_hours);
+        const stepMinutes = Number(rule.extra_step_minutes);
+        const stepHours = stepMinutes / 60;
 
-      if (parsedHours < minHours) {
-        return res.status(400).json({
-          error: `Số giờ thuê tối thiểu là ${minHours} giờ (${Math.round(minHours * 60)} phút)`,
-        });
-      }
+        if (parsedHours < minHours) {
+          return res.status(400).json({
+            error: `Số giờ thuê tối thiểu là ${minHours} giờ (${Math.round(minHours * 60)} phút)`,
+          });
+        }
 
-      const steps = (parsedHours - minHours) / stepHours;
-      if (Math.abs(steps - Math.round(steps)) > 1e-6) {
-        return res.status(400).json({
-          error: `Số giờ thuê phải là bội số của ${stepHours} giờ (${stepMinutes} phút)`,
-        });
+        const steps = (parsedHours - minHours) / stepHours;
+        if (Math.abs(steps - Math.round(steps)) > 1e-6) {
+          return res.status(400).json({
+            error: `Số giờ thuê phải là bội số của ${stepHours} giờ (${stepMinutes} phút)`,
+          });
+        }
       }
 
       let distanceKm = typeof bodyDistanceKm === 'number' && !isNaN(bodyDistanceKm) && bodyDistanceKm > 0
@@ -776,9 +787,26 @@ export function bookingsRouter(goong, admin) {
         }
       }
 
+      if (hireMode === 'trip') {
+        const result = calcHireTripFare(distanceKm, pricingConfig.surges, startTime);
+        return res.json({
+          hireMode: 'trip',
+          hours: 0.5,
+          distanceKm: result.distanceKm,
+          durationMin,
+          timeFare: 0,
+          distanceFloor: result.baseFare,
+          baseFare: result.baseFare,
+          multiplier: result.multiplier,
+          surgeNames: result.surgeNames,
+          fare: result.fare,
+        });
+      }
+
       const result = calcHireFare(rule, parsedHours, pricingConfig.surges, startTime, distanceKm);
 
       return res.json({
+        hireMode: 'hourly',
         hours: result.hours,
         distanceKm,
         durationMin,

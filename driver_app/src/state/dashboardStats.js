@@ -87,7 +87,7 @@ export function buildInsights({
       id: 'open-maintenance',
       tone: 'success',
       icon: 'construct',
-      text: `Có ${openMaintenance} đơn bảo dưỡng / đăng kiểm đang chờ quanh bạn. Mở tab Bảo dưỡng để nhận.`,
+      text: `Có ${openMaintenance} đơn bảo dưỡng / đăng kiểm đang chờ quanh bạn. Mở tab Dịch vụ để nhận.`,
     });
   }
 
