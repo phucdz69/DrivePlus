@@ -11,7 +11,7 @@ const getUid = async () => {
 const notSignedIn = (error) => ({ data: null, error: error ?? new Error('Chưa đăng nhập') });
 
 const DRIVER_COLUMNS =
-  'id, status, is_online, lat, lng, national_id, vehicle_type, vehicle_plate, vehicle_make, vehicle_model, vehicle_seats';
+  'id, status, is_online, lat, lng, national_id, vehicle_type, vehicle_plate, vehicle_make, vehicle_model, vehicle_seats, license_class';
 
 export const getDriverProfile = async () => {
   const { uid, error } = await getUid();
@@ -75,4 +75,69 @@ export const setActiveServices = async (services) => {
   const { uid, error } = await getUid();
   if (error || !uid) return notSignedIn(error);
   return supabase.from('drivers').update({ active_services: services }).eq('id', uid).select('active_services').single();
+};
+
+// Cập nhật họ tên & số điện thoại trong bảng profiles (chung với user_app).
+export const updateMyProfile = async ({ fullName, phone }) => {
+  const { uid, error } = await getUid();
+  if (error || !uid) return notSignedIn(error);
+  const trimmedName = (fullName ?? '').trim();
+  const trimmedPhone = (phone ?? '').trim();
+  if (!trimmedName) return { data: null, error: new Error('Vui lòng nhập họ và tên.') };
+  if (trimmedPhone && !/^0\d{9}$/.test(trimmedPhone)) {
+    return { data: null, error: new Error('Số điện thoại phải gồm 10 số và bắt đầu bằng 0.') };
+  }
+  return supabase
+    .from('profiles')
+    .update({ full_name: trimmedName, phone: trimmedPhone || null })
+    .eq('id', uid)
+    .select('id, full_name, email, phone, role')
+    .single();
+};
+
+// Cập nhật biển số, hãng/dòng xe, số chỗ và hạng GPLX (RPC từ migration 035).
+export const updateMyDriverVehicle = async ({
+  vehiclePlate,
+  vehicleMake,
+  vehicleModel,
+  vehicleSeats,
+  licenseClass,
+}) => {
+  const { uid, error } = await getUid();
+  if (error || !uid) return notSignedIn(error);
+
+  const parsedSeats = Number(vehicleSeats);
+  const seats = Number.isInteger(parsedSeats) && parsedSeats >= 2 ? parsedSeats : null;
+  const payload = {
+    p_vehicle_plate: vehiclePlate?.trim().toUpperCase() || null,
+    p_vehicle_make: vehicleMake?.trim() || null,
+    p_vehicle_model: vehicleModel?.trim() || null,
+    p_vehicle_seats: seats,
+    p_license_class: licenseClass?.trim().toUpperCase() || null,
+  };
+
+  const res = await supabase.rpc('update_my_driver_vehicle', payload);
+  if (!res.error) return res;
+
+  const msg = res.error?.message?.toLowerCase() ?? '';
+  if (msg.includes('update_my_driver_vehicle') && (msg.includes('schema cache') || msg.includes('could not find'))) {
+    const fallback = await supabase
+      .from('drivers')
+      .update({
+        vehicle_plate: payload.p_vehicle_plate,
+        vehicle_make: payload.p_vehicle_make,
+        vehicle_model: payload.p_vehicle_model,
+        vehicle_seats: payload.p_vehicle_seats,
+        license_class: payload.p_license_class,
+      })
+      .eq('id', uid)
+      .select(DRIVER_COLUMNS)
+      .single();
+    if (!fallback.error) return fallback;
+    return {
+      data: null,
+      error: new Error('Hãy chạy file 035_driver_profile_notifications_and_sync.sql trong Supabase để mở khóa sửa thông tin xe.'),
+    };
+  }
+  return res;
 };

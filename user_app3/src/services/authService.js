@@ -33,3 +33,7 @@ export const updateMyProfile = (userId, { fullName, phone }) =>
     .eq('id', userId)
     .select('id, full_name, email, phone, avatar_url, role')
     .single();
+
+// Gửi email đặt lại mật khẩu
+export const sendPasswordResetEmail = (email) =>
+  supabase.auth.resetPasswordForEmail(email.trim());

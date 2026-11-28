@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, ScrollView, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
@@ -7,7 +7,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useAuth } from '../context/AuthContext';
 import NavigationName from '../constants/NavigationName';
-import { getDriverCode, getDriverProfile, getMyAverageRating, getMyProfile } from '../services/driverApi';
+import {
+  getDriverCode,
+  getDriverProfile,
+  getMyAverageRating,
+  getMyProfile,
+  updateMyDriverVehicle,
+  updateMyProfile,
+} from '../services/driverApi';
+import { getErrorMessage } from '../utils/errors';
 import { shareText } from '../utils/shareText';
 import Card from '../components/ui/Card';
 import { colors } from '../theme';
@@ -47,6 +55,18 @@ export default function DriverProfileScreen({ navigation }) {
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
+  const [editVisible, setEditVisible] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [editForm, setEditForm] = useState({
+    fullName: '',
+    phone: '',
+    licenseClass: '',
+    vehiclePlate: '',
+    vehicleMake: '',
+    vehicleModel: '',
+    vehicleSeats: '',
+  });
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
@@ -119,6 +139,78 @@ export default function DriverProfileScreen({ navigation }) {
     }
   };
 
+  const openEditModal = () => {
+    setEditError('');
+    setEditForm({
+      fullName: profile?.full_name || user?.user_metadata?.full_name || '',
+      phone: profile?.phone || '',
+      licenseClass: driver?.license_class || '',
+      vehiclePlate: driver?.vehicle_plate || '',
+      vehicleMake: driver?.vehicle_make || '',
+      vehicleModel: driver?.vehicle_model || '',
+      vehicleSeats: driver?.vehicle_seats ? String(driver.vehicle_seats) : '',
+    });
+    setEditVisible(true);
+  };
+
+  const handleSaveProfile = async () => {
+    setEditError('');
+    const fullName = editForm.fullName.trim();
+    const phone = editForm.phone.trim();
+    if (!fullName) {
+      const msg = 'Vui lòng nhập họ và tên.';
+      setEditError(msg);
+      notify('Thiếu thông tin', msg);
+      return;
+    }
+    if (!/^0\d{9}$/.test(phone)) {
+      const msg = 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.';
+      setEditError(msg);
+      notify('Số điện thoại không hợp lệ', msg);
+      return;
+    }
+    if (editForm.vehicleSeats.trim()) {
+      const seats = Number(editForm.vehicleSeats.trim());
+      if (![4, 7, 16].includes(seats)) {
+        const msg = 'Số chỗ ngồi hợp lệ là 4, 7 hoặc 16 chỗ (hoặc để trống).';
+        setEditError(msg);
+        notify('Thông tin xe không hợp lệ', msg);
+        return;
+      }
+    }
+
+    setSavingEdit(true);
+    const [profRes, drvRes] = await Promise.all([
+      updateMyProfile({ fullName, phone }),
+      updateMyDriverVehicle({
+        vehiclePlate: editForm.vehiclePlate,
+        vehicleMake: editForm.vehicleMake,
+        vehicleModel: editForm.vehicleModel,
+        vehicleSeats: editForm.vehicleSeats,
+        licenseClass: editForm.licenseClass,
+      }),
+    ]);
+    setSavingEdit(false);
+
+    if (profRes.error) {
+      const msg = getErrorMessage(profRes.error, 'Không thể cập nhật thông tin cá nhân.');
+      setEditError(msg);
+      notify('Cập nhật thất bại', msg);
+      return;
+    }
+    if (drvRes.error) {
+      const msg = getErrorMessage(drvRes.error, 'Đã lưu họ tên/SĐT nhưng chưa lưu được thông tin xe.');
+      setEditError(msg);
+      notify('Lưu thông tin xe chưa thành công', msg);
+      await loadProfile();
+      return;
+    }
+
+    setEditVisible(false);
+    await loadProfile();
+    notify('Thành công', 'Đã cập nhật hồ sơ tài xế và thông tin phương tiện.');
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.loadingPage}>
@@ -173,7 +265,13 @@ export default function DriverProfileScreen({ navigation }) {
           )}
         </View>
 
-        <Text style={styles.sectionTitle}>Thông tin tài xế</Text>
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Thông tin tài xế</Text>
+          <TouchableOpacity onPress={openEditModal} style={styles.editButton} accessibilityRole="button">
+            <Ionicons name="create-outline" size={16} color={colors.velocityBlue} />
+            <Text style={styles.editButtonText}>Chỉnh sửa</Text>
+          </TouchableOpacity>
+        </View>
         <Card>
           <InfoRow label="Số điện thoại" value={profile?.phone} />
           <InfoRow label="Hạng GPLX" value={driver?.license_class} />
@@ -224,6 +322,102 @@ export default function DriverProfileScreen({ navigation }) {
           <Text style={styles.signOutText}>{signingOut ? 'Đang đăng xuất...' : 'Đăng xuất'}</Text>
         </TouchableOpacity>
       </ScrollView>
+
+      <Modal visible={editVisible} animationType="slide" transparent onRequestClose={() => setEditVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Cập nhật hồ sơ tài xế</Text>
+              <TouchableOpacity onPress={() => setEditVisible(false)} disabled={savingEdit}>
+                <Ionicons name="close" size={24} color={colors.slate600} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.modalBody} keyboardShouldPersistTaps="handled">
+              <Text style={styles.inputLabel}>Họ và tên *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.fullName}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, fullName: v }))}
+                placeholder="Nguyễn Văn Tài"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Số điện thoại *</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.phone}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, phone: v }))}
+                placeholder="0912345678"
+                keyboardType="phone-pad"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Hạng GPLX</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.licenseClass}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, licenseClass: v }))}
+                placeholder="VD: B2, C, A1"
+                autoCapitalize="characters"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Biển số xe</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.vehiclePlate}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, vehiclePlate: v }))}
+                placeholder="VD: 29A-123.45"
+                autoCapitalize="characters"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Hãng xe</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.vehicleMake}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, vehicleMake: v }))}
+                placeholder="VD: Toyota, VinFast"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Dòng xe</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.vehicleModel}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, vehicleModel: v }))}
+                placeholder="VD: Vios, VF5"
+                editable={!savingEdit}
+              />
+              <Text style={styles.inputLabel}>Số chỗ ngồi</Text>
+              <TextInput
+                style={styles.textInput}
+                value={editForm.vehicleSeats}
+                onChangeText={(v) => setEditForm((p) => ({ ...p, vehicleSeats: v }))}
+                placeholder="VD: 4, 7, 16"
+                keyboardType="number-pad"
+                editable={!savingEdit}
+              />
+              {editError ? <Text style={styles.modalError}>{editError}</Text> : null}
+            </ScrollView>
+            <View style={styles.modalFooter}>
+              <TouchableOpacity
+                style={styles.cancelBtn}
+                onPress={() => setEditVisible(false)}
+                disabled={savingEdit}
+              >
+                <Text style={styles.cancelBtnText}>Hủy</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.saveBtn, savingEdit && { opacity: 0.6 }]}
+                onPress={handleSaveProfile}
+                disabled={savingEdit}
+              >
+                {savingEdit ? (
+                  <ActivityIndicator color={colors.white} size="small" />
+                ) : (
+                  <Text style={styles.saveBtnText}>Lưu thay đổi</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

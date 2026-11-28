@@ -13,6 +13,12 @@ import { STAGE_LABEL } from '../state/maintenanceFlow';
 import { acceptanceRate, buildInsights, lastSevenDays, summarizeToday } from '../state/dashboardStats';
 import { getActiveServices, getDriverProfile, getMyAverageRating, getMyProfile, setActiveServices } from '../services/driverApi';
 import { getDashboardData } from '../services/statsApi';
+import {
+  getMyNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  subscribeToNotifications,
+} from '../services/notificationApi';
 import { loadManualLocation, setManualLocation, switchToGps } from '../services/locationTracking';
 import { getErrorMessage } from '../utils/errors';
 import { notify } from '../utils/notify';
@@ -24,6 +30,7 @@ import NavigationName from '../constants/NavigationName';
 import DriverMap from '../components/driver/DriverMap';
 import RideRequestModal from '../components/driver/RideRequestModal';
 import ManualLocationModal from '../components/driver/ManualLocationModal';
+import NotificationsModal from '../components/NotificationsModal';
 import Card from '../components/ui/Card';
 import PrimaryButton from '../components/ui/PrimaryButton';
 import { colors } from '../theme';
@@ -142,6 +149,37 @@ export default function DriverHomeScreen() {
   const [savingService, setSavingService] = useState(null);
   const [manualLocation, setManualLocationState] = useState(null);
   const [manualVisible, setManualVisible] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+  const [notifMissingTable, setNotifMissingTable] = useState(false);
+  const [notifVisible, setNotifVisible] = useState(false);
+
+  const loadNotifications = useCallback(async () => {
+    const res = await getMyNotifications();
+    setNotifMissingTable(Boolean(res.missingTable));
+    if (!res.error) setNotifications(res.data ?? []);
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    loadNotifications();
+    return subscribeToNotifications(user.id, (inserted) => {
+      if (!inserted) return;
+      setNotifications((prev) => [inserted, ...prev]);
+      notify(inserted.title, inserted.body);
+    });
+  }, [loadNotifications, user?.id]);
+
+  const handleMarkRead = async (id) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    await markNotificationRead(id);
+  };
+
+  const handleMarkAllRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await markAllNotificationsRead();
+  };
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   // Vị trí thủ công đã lưu từ lần trước.
   useEffect(() => {
@@ -269,6 +307,22 @@ export default function DriverHomeScreen() {
           <View style={[styles.pillDot, isOnline ? styles.pillDotOnline : styles.pillDotOffline]} />
           <Text style={[styles.pillText, isOnline && styles.pillTextOnline]}>{isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}</Text>
         </View>
+        <TouchableOpacity
+          style={styles.notifBtn}
+          onPress={() => {
+            loadNotifications();
+            setNotifVisible(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Hộp thư thông báo"
+        >
+          <Ionicons name="notifications-outline" size={20} color={colors.slate700} />
+          {unreadCount > 0 ? (
+            <View style={styles.notifBadge}>
+              <Text style={styles.notifBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+            </View>
+          ) : null}
+        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -418,6 +472,15 @@ export default function DriverHomeScreen() {
         driverLocation={location}
         onAccept={session.accept}
         onDecline={session.decline}
+      />
+
+      <NotificationsModal
+        visible={notifVisible}
+        onClose={() => setNotifVisible(false)}
+        notifications={notifications}
+        missingTable={notifMissingTable}
+        onMarkRead={handleMarkRead}
+        onMarkAllRead={handleMarkAllRead}
       />
     </SafeAreaView>
   );

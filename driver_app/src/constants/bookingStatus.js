@@ -37,4 +37,6 @@ export const SERVICE_ICON = {
   car: 'car',
   hire_driver: 'person',
   airport: 'airplane',
+  maintenance: 'construct',
+  inspection: 'document-text',
 };

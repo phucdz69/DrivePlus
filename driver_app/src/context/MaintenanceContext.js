@@ -7,8 +7,12 @@ import {
   driverQuoteMaintenance,
   getMyActiveMaintenance,
   subscribeToMaintenance,
+  subscribeToMaintenanceBoard,
 } from '../services/maintenanceApi';
+import { useAuth } from './AuthContext';
 import { getErrorCode } from '../utils/errors';
+import { notify } from '../utils/notify';
+import { playOfferAlert, showOfferNotification } from '../utils/offerAlert';
 import { isJobActive } from '../state/maintenanceFlow';
 
 const MaintenanceContext = createContext(undefined);
@@ -16,10 +20,16 @@ const MaintenanceContext = createContext(undefined);
 // Giữ đơn bảo dưỡng/đăng kiểm tài xế đang làm. Server là nguồn sự thật: mỗi lần mở app, kết nối
 // lại Realtime hoặc gặp STATE_CONFLICT đều đọc lại đơn từ DB.
 export const MaintenanceProvider = ({ children }) => {
+  const { user } = useAuth();
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const busyRef = useRef(false);
+  const activeJobRef = useRef(null);
+
+  useEffect(() => {
+    activeJobRef.current = job;
+  }, [job]);
 
   const refresh = useCallback(async () => {
     const { data, error: loadError } = await getMyActiveMaintenance();
@@ -42,13 +52,27 @@ export const MaintenanceProvider = ({ children }) => {
     };
   }, [refresh]);
 
-  // Đơn đang làm thay đổi (khách hủy, bước đổi) thì cập nhật ngay.
+  // Đơn đang làm thay đổi (khách hủy, khách duyệt báo giá, bước đổi) thì cập nhật & báo ngay.
   const jobId = job?.id ?? null;
   useEffect(() => {
     if (!jobId) return undefined;
     return subscribeToMaintenance(jobId, {
       onChange: (next) => {
-        if (next.status === 'cancelled') setError('MAINTENANCE_CANCELLED');
+        const prev = activeJobRef.current;
+        if (next.status === 'cancelled' && prev?.status !== 'cancelled') {
+          setError('MAINTENANCE_CANCELLED');
+          notify('Đơn dịch vụ đã bị hủy', 'Khách hàng vừa hủy đơn bảo dưỡng / đăng kiểm.');
+        } else if (!prev?.customer_approved_at && next?.customer_approved_at) {
+          playOfferAlert();
+          showOfferNotification(
+            'Khách đã xác nhận báo giá',
+            'Khách hàng đã đồng ý và thanh toán báo giá. Bạn có thể tiến hành trả xe.',
+          );
+          notify(
+            'Khách đã duyệt báo giá',
+            'Khách hàng đã đồng ý mức giá và thanh toán. Bạn có thể tiếp tục hoàn thành đơn.',
+          );
+        }
         setJob(isJobActive(next) ? next : null);
       },
       onStatus: (status) => {
@@ -56,6 +80,20 @@ export const MaintenanceProvider = ({ children }) => {
       },
     });
   }, [jobId, refresh]);
+
+  // Thông báo popup nhẹ khi có đơn bảo dưỡng/đăng kiểm mới lên bảng (nếu tài xế chưa bận đơn nào).
+  useEffect(() => {
+    if (!user?.id) return undefined;
+    return subscribeToMaintenanceBoard({
+      onInsert: (inserted) => {
+        if (activeJobRef.current) return;
+        if (!inserted || inserted.driver_id || inserted.status !== 'pending') return;
+        const label = inserted.service_type === 'inspection' ? 'Đăng kiểm hộ' : 'Bảo dưỡng xe';
+        const vehicle = [inserted.vehicle_make, inserted.vehicle_name].filter(Boolean).join(' ') || 'xe khách';
+        showOfferNotification(`Có đơn ${label} mới`, `${vehicle} tại ${inserted.pickup_address || 'khu vực gần bạn'}`);
+      },
+    });
+  }, [user?.id]);
 
   // Chặn bấm hai lần bằng ref (setState chưa kịp render).
   const runExclusive = useCallback(async (task) => {

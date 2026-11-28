@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { useMaintenanceJob } from '../context/MaintenanceContext';
-import { listOpenMaintenance } from '../services/maintenanceApi';
+import { listOpenMaintenance, subscribeToMaintenanceBoard } from '../services/maintenanceApi';
 import { getErrorMessage } from '../utils/errors';
 import { notify } from '../utils/notify';
 import { formatPrice } from '../utils/pricing';
@@ -59,9 +59,15 @@ export default function MaintenanceBoardScreen() {
       mountedRef.current = true;
       load();
       const timer = setInterval(load, REFRESH_MS);
+      const unsubscribe = subscribeToMaintenanceBoard({
+        onInsert: () => load(),
+        onUpdate: () => load(),
+        onDelete: () => load(),
+      });
       return () => {
         mountedRef.current = false;
         clearInterval(timer);
+        unsubscribe();
       };
     }, [load]),
   );

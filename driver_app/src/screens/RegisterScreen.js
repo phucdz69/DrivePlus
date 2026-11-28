@@ -6,7 +6,6 @@ import { useNavigation } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
 import { DRIVER_VEHICLE_TYPES, signUpDriver } from '../services/authService';
 import { getErrorMessage } from '../utils/errors';
-import { notify } from '../utils/notify';
 import { colors } from '../theme';
 import { styles } from './RegisterScreen.styles';
 
@@ -20,12 +19,18 @@ const FIELDS = [
   { key: 'email', label: 'Email', keyboardType: 'email-address', secure: false },
   { key: 'nationalId', label: 'Số CCCD', keyboardType: 'number-pad', secure: false },
 ];
+const LICENSE_CLASSES = ['A1', 'B1', 'B2', 'C', 'D'];
+const OPTIONAL_VEHICLE_FIELDS = [
+  { key: 'vehiclePlate', label: 'Biển số xe (không bắt buộc)', placeholder: 'VD: 29A-123.45', autoCapitalize: 'characters' },
+  { key: 'vehicleMake', label: 'Hãng xe (không bắt buộc)', placeholder: 'VD: Toyota, VinFast, Honda', autoCapitalize: 'words' },
+  { key: 'vehicleModel', label: 'Dòng xe (không bắt buộc)', placeholder: 'VD: Vios, VF5, Air Blade', autoCapitalize: 'words' },
+];
 const PASSWORD_FIELDS = [
   { key: 'password', label: 'Tạo mật khẩu', keyboardType: 'default', secure: true },
   { key: 'confirmPassword', label: 'Xác nhận mật khẩu', keyboardType: 'default', secure: true },
 ];
 
-// Đăng ký tài xế: giống đăng ký khách, thêm số CCCD và loại phương tiện.
+// Đăng ký tài xế: giống đăng ký khách, thêm số CCCD, loại phương tiện và thông tin xe tùy chọn.
 export default function RegisterScreen() {
   const navigation = useNavigation();
   const [agree, setAgree] = useState(false);
@@ -33,43 +38,54 @@ export default function RegisterScreen() {
   // null: đang nhập; ngược lại là trạng thái sau đăng ký ('pending' | 'approved' | 'unconfirmed').
   const [done, setDone] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [showSecrets, setShowSecrets] = useState({ password: false, confirmPassword: false });
   const [form, setForm] = useState({
     fullName: '',
     phone: '',
     email: '',
     nationalId: '',
     vehicleType: '',
+    licenseClass: '',
+    vehiclePlate: '',
+    vehicleMake: '',
+    vehicleModel: '',
     password: '',
     confirmPassword: '',
   });
 
-  const setField = (key) => (value) => setForm((prev) => ({ ...prev, [key]: value }));
-
-  const validate = () => {
-    if (!form.fullName.trim()) return 'Vui lòng nhập họ và tên.';
-    if (!isVnPhone(form.phone)) return 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.';
-    if (!isEmail(form.email)) return 'Email không hợp lệ.';
-    if (!isNationalId(form.nationalId)) return 'Số CCCD gồm 9 hoặc 12 chữ số.';
-    if (!form.vehicleType) return 'Vui lòng chọn loại phương tiện.';
-    if (form.password.length < 6) return 'Mật khẩu phải có ít nhất 6 ký tự.';
-    if (form.password !== form.confirmPassword) return 'Mật khẩu xác nhận không khớp.';
-    if (!agree) return 'Bạn cần đồng ý với Điều khoản & Chính sách bảo mật.';
-    return null;
+  const setField = (key) => (value) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (fieldErrors[key]) setFieldErrors((prev) => ({ ...prev, [key]: '' }));
+    if (errorMessage) setErrorMessage('');
   };
 
-  // Lỗi hiện cả trong form (errorMessage) lẫn hộp thoại, vì hộp thoại có thể không hiện trên một số nền tảng.
-  const fail = (title, detail) => {
-    setErrorMessage(detail);
-    notify(title, detail);
+  const collectErrors = () => {
+    const errors = {};
+    if (!form.fullName.trim()) errors.fullName = 'Vui lòng nhập họ và tên.';
+    if (!form.phone.trim()) errors.phone = 'Vui lòng nhập số điện thoại.';
+    else if (!isVnPhone(form.phone)) errors.phone = 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.';
+    if (!form.email.trim()) errors.email = 'Vui lòng nhập email.';
+    else if (!isEmail(form.email)) errors.email = 'Email không đúng định dạng.';
+    if (!form.nationalId.trim()) errors.nationalId = 'Vui lòng nhập số CCCD.';
+    else if (!isNationalId(form.nationalId)) errors.nationalId = 'Số CCCD phải gồm 9 hoặc 12 chữ số.';
+    if (!form.vehicleType) errors.vehicleType = 'Vui lòng chọn loại phương tiện.';
+    if (!form.password) errors.password = 'Vui lòng tạo mật khẩu.';
+    else if (form.password.length < 6) errors.password = 'Mật khẩu phải có ít nhất 6 ký tự.';
+    if (!form.confirmPassword) errors.confirmPassword = 'Vui lòng xác nhận mật khẩu.';
+    else if (form.password !== form.confirmPassword) errors.confirmPassword = 'Mật khẩu xác nhận không khớp.';
+    if (!agree) errors.agree = 'Bạn cần đồng ý với Điều khoản & Chính sách bảo mật.';
+    return errors;
   };
 
   const handleRegister = async () => {
     setErrorMessage('');
-    const message = validate();
-    if (message) {
-      fail('Thông báo', message);
+    const nextErrors = collectErrors();
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
       return;
     }
+    setFieldErrors({});
 
     setIsLoading(true);
     let result;
@@ -85,16 +101,19 @@ export default function RegisterScreen() {
       const text = error.message?.toLowerCase() ?? '';
       let detail = getErrorMessage(error, error.message || 'Không đăng ký được. Vui lòng thử lại.');
       if (text.includes('already')) {
-        detail = 'Email này đã được đăng ký. Nếu bạn đã đăng ký tài xế trước đó, hãy đăng nhập: hồ sơ tài xế sẽ được tạo lại tự động.';
+        setFieldErrors({
+          email: 'Email này đã được đăng ký. Nếu bạn đã đăng ký tài xế trước đó, hãy đăng nhập: hồ sơ sẽ tự khôi phục.',
+        });
+        return;
       }
-      else if (text.includes('register_driver') && (text.includes('schema cache') || text.includes('could not find'))) {
+      if (text.includes('register_driver') && (text.includes('schema cache') || text.includes('could not find'))) {
         detail = 'Máy chủ chưa có hàm đăng ký tài xế. Hãy chạy file 009_driver_registration.sql trong Supabase.';
       } else if (text.includes('database error')) {
         detail = 'Máy chủ không tạo được tài khoản (trigger đăng ký bị lỗi). Hãy chạy lại 009_driver_registration.sql.';
       } else if (text.includes('network') || text.includes('fetch')) {
         detail = 'Không kết nối được máy chủ. Kiểm tra mạng và file .env.';
       }
-      fail('Đăng ký thất bại', detail);
+      setErrorMessage(detail);
       return;
     }
     setDone(data?.status ?? 'pending');
@@ -125,25 +144,45 @@ export default function RegisterScreen() {
     );
   }
 
-  const renderField = (f) => (
-    <View key={f.key}>
-      <Text style={styles.label}>{f.label}</Text>
-      <View style={styles.inputContainer}>
-        <TextInput
-          style={styles.input}
-          placeholder={f.label}
-          placeholderTextColor={colors.gray400}
-          value={form[f.key]}
-          onChangeText={setField(f.key)}
-          secureTextEntry={f.secure}
-          keyboardType={f.keyboardType}
-          autoCapitalize={f.key === 'fullName' ? 'words' : 'none'}
-          maxLength={f.key === 'nationalId' ? 12 : undefined}
-          editable={!isLoading}
-        />
+  const renderField = (f) => {
+    const isSecret = Boolean(f.secure);
+    const revealed = Boolean(showSecrets[f.key]);
+    const err = fieldErrors[f.key];
+    return (
+      <View key={f.key}>
+        <Text style={styles.label}>{f.label}</Text>
+        <View style={[styles.inputContainer, err && styles.inputContainerError]}>
+          <TextInput
+            style={styles.input}
+            placeholder={f.placeholder || f.label}
+            placeholderTextColor={colors.gray400}
+            value={form[f.key]}
+            onChangeText={setField(f.key)}
+            secureTextEntry={isSecret && !revealed}
+            keyboardType={f.keyboardType || 'default'}
+            autoCapitalize={f.autoCapitalize || (f.key === 'fullName' ? 'words' : 'none')}
+            maxLength={f.key === 'nationalId' ? 12 : undefined}
+            editable={!isLoading}
+          />
+          {isSecret && (
+            <TouchableOpacity
+              onPress={() => setShowSecrets((prev) => ({ ...prev, [f.key]: !prev[f.key] }))}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityRole="button"
+              accessibilityLabel={revealed ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+            >
+              <Ionicons
+                name={revealed ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color={colors.slate500}
+              />
+            </TouchableOpacity>
+          )}
+        </View>
+        {err ? <Text style={styles.fieldError}>{err}</Text> : null}
       </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -164,13 +203,17 @@ export default function RegisterScreen() {
           {FIELDS.map(renderField)}
 
           <Text style={styles.label}>Phương tiện của bạn</Text>
-          <View style={styles.vehicleRow}>
+          <View style={[styles.vehicleRow, fieldErrors.vehicleType && { marginBottom: 4 }]}>
             {DRIVER_VEHICLE_TYPES.map((type) => {
               const selected = form.vehicleType === type.value;
               return (
                 <TouchableOpacity
                   key={type.value}
-                  style={[styles.vehicleOption, selected && styles.vehicleOptionSelected]}
+                  style={[
+                    styles.vehicleOption,
+                    selected && styles.vehicleOptionSelected,
+                    fieldErrors.vehicleType && !selected && { borderColor: colors.danger },
+                  ]}
                   onPress={() => setField('vehicleType')(type.value)}
                   disabled={isLoading}
                   accessibilityRole="radio"
@@ -183,12 +226,36 @@ export default function RegisterScreen() {
               );
             })}
           </View>
+          {fieldErrors.vehicleType ? <Text style={styles.fieldError}>{fieldErrors.vehicleType}</Text> : null}
 
           {PASSWORD_FIELDS.map(renderField)}
 
+          <Text style={styles.label}>Hạng GPLX (không bắt buộc)</Text>
+          <View style={styles.licenseRow}>
+            {LICENSE_CLASSES.map((cls) => {
+              const selected = form.licenseClass === cls;
+              return (
+                <TouchableOpacity
+                  key={cls}
+                  style={[styles.licenseChip, selected && styles.licenseChipSelected]}
+                  onPress={() => setField('licenseClass')(selected ? '' : cls)}
+                  disabled={isLoading}
+                >
+                  <Text style={[styles.licenseText, selected && styles.licenseTextSelected]}>{cls}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {OPTIONAL_VEHICLE_FIELDS.map(renderField)}
+
           <TouchableOpacity
-            style={styles.checkboxContainer}
-            onPress={() => setAgree(!agree)}
+            style={[styles.checkboxContainer, fieldErrors.agree && { marginBottom: 4 }]}
+            onPress={() => {
+              setAgree(!agree);
+              if (fieldErrors.agree) setFieldErrors((prev) => ({ ...prev, agree: '' }));
+              if (errorMessage) setErrorMessage('');
+            }}
             accessibilityRole="checkbox"
             accessibilityState={{ checked: agree }}
           >
@@ -197,6 +264,7 @@ export default function RegisterScreen() {
             </View>
             <Text style={styles.termsText}>Tôi đồng ý với Điều khoản & Chính sách bảo mật</Text>
           </TouchableOpacity>
+          {fieldErrors.agree ? <Text style={styles.fieldError}>{fieldErrors.agree}</Text> : null}
 
           <TouchableOpacity
             style={[styles.primaryButton, isLoading && styles.disabled]}

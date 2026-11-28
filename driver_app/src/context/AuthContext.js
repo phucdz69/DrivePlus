@@ -22,7 +22,14 @@ const assertApprovedDriver = async (user) => {
   if (!data) {
     const meta = user.user_metadata ?? {};
     if (meta.requested_role === 'driver' && meta.national_id && meta.vehicle_type) {
-      const created = await registerDriverProfile({ nationalId: meta.national_id, vehicleType: meta.vehicle_type });
+      const created = await registerDriverProfile({
+        nationalId: meta.national_id,
+        vehicleType: meta.vehicle_type,
+        vehiclePlate: meta.vehicle_plate,
+        vehicleMake: meta.vehicle_make,
+        vehicleModel: meta.vehicle_model,
+        licenseClass: meta.license_class,
+      });
       if (created.error) {
         throw authError(getErrorMessage(created.error, created.error.message), 'REGISTER_FAILED');
       }

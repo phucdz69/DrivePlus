@@ -3,4 +3,6 @@ export const SERVICE_LABEL = {
   car: 'Đặt xe',
   hire_driver: 'Thuê tài xế',
   airport: 'Xe sân bay',
+  maintenance: 'Bảo dưỡng xe',
+  inspection: 'Đăng kiểm hộ',
 };

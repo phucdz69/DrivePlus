@@ -93,7 +93,7 @@ export const driverQuoteMaintenance = async (id, { transportFee, repairQuote, no
   );
 };
 
-// Theo dõi đơn đang làm (khách hủy, đổi bước từ nơi khác). Trả về hàm hủy đăng ký.
+// Theo dõi đơn đang làm (khách hủy, duyệt báo giá, đổi bước). Trả về hàm hủy đăng ký.
 export const subscribeToMaintenance = (id, { onChange, onStatus }) => {
   if (!supabase || !id) return () => {};
 
@@ -109,4 +109,43 @@ export const subscribeToMaintenance = (id, { onChange, onStatus }) => {
   return () => {
     supabase.removeChannel(channel);
   };
+};
+
+// Theo dõi bảng đơn bảo dưỡng / đăng kiểm realtime (đơn mới mở, đơn đã có người nhận hoặc hủy).
+export const subscribeToMaintenanceBoard = ({ onInsert, onUpdate, onDelete } = {}) => {
+  if (!supabase) return () => {};
+
+  const channel = supabase
+    .channel('maintenance_board_stream')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+      onInsert?.(normalizeJob(payload.new)),
+    )
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+      onUpdate?.(normalizeJob(payload.new)),
+    )
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+      onDelete?.(payload.old),
+    )
+    .subscribe();
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+};
+
+// Danh sách đơn bảo dưỡng / đăng kiểm đã hoàn thành của tài xế để gộp vào thu nhập.
+export const getCompletedMaintenance = async () => {
+  if (!supabase) return unavailable('Tải thu nhập bảo dưỡng');
+  const { data: userData } = await supabase.auth.getUser();
+  const uid = userData?.user?.id;
+  if (!uid) return { data: [], error: null };
+
+  return supabase
+    .from('maintenance_appointments')
+    .select(
+      'id, service_type, status, driver_stage, total_amount, transport_fee, repair_quote, customer_approved_at, center_name, vehicle_make, vehicle_name, delivered_at, updated_at, created_at',
+    )
+    .eq('driver_id', uid)
+    .or('driver_stage.eq.delivered,status.eq.completed')
+    .order('updated_at', { ascending: false });
 };
