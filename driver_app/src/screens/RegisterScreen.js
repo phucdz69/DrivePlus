@@ -20,10 +20,10 @@ const FIELDS = [
   { key: 'nationalId', label: 'Số CCCD', keyboardType: 'number-pad', secure: false },
 ];
 const LICENSE_CLASSES = ['A1', 'B1', 'B2', 'C', 'D'];
-const OPTIONAL_VEHICLE_FIELDS = [
-  { key: 'vehiclePlate', label: 'Biển số xe (không bắt buộc)', placeholder: 'VD: 29A-123.45', autoCapitalize: 'characters' },
-  { key: 'vehicleMake', label: 'Hãng xe (không bắt buộc)', placeholder: 'VD: Toyota, VinFast, Honda', autoCapitalize: 'words' },
-  { key: 'vehicleModel', label: 'Dòng xe (không bắt buộc)', placeholder: 'VD: Vios, VF5, Air Blade', autoCapitalize: 'words' },
+const VEHICLE_FIELDS = [
+  { key: 'vehiclePlate', label: 'Biển số xe', placeholder: 'VD: 29A-123.45', autoCapitalize: 'characters' },
+  { key: 'vehicleMake', label: 'Hãng xe', placeholder: 'VD: Toyota, VinFast, Honda', autoCapitalize: 'words' },
+  { key: 'vehicleModel', label: 'Dòng xe', placeholder: 'VD: Vios, VF5, Air Blade', autoCapitalize: 'words' },
 ];
 const PASSWORD_FIELDS = [
   { key: 'password', label: 'Tạo mật khẩu', keyboardType: 'default', secure: true },
@@ -74,6 +74,10 @@ export default function RegisterScreen() {
     else if (form.password.length < 6) errors.password = 'Mật khẩu phải có ít nhất 6 ký tự.';
     if (!form.confirmPassword) errors.confirmPassword = 'Vui lòng xác nhận mật khẩu.';
     else if (form.password !== form.confirmPassword) errors.confirmPassword = 'Mật khẩu xác nhận không khớp.';
+    if (!form.licenseClass) errors.licenseClass = 'Vui lòng chọn hạng GPLX.';
+    if (!form.vehiclePlate.trim()) errors.vehiclePlate = 'Vui lòng nhập biển số xe.';
+    if (!form.vehicleMake.trim()) errors.vehicleMake = 'Vui lòng nhập hãng xe.';
+    if (!form.vehicleModel.trim()) errors.vehicleModel = 'Vui lòng nhập dòng xe.';
     if (!agree) errors.agree = 'Bạn cần đồng ý với Điều khoản & Chính sách bảo mật.';
     return errors;
   };
@@ -230,14 +234,18 @@ export default function RegisterScreen() {
 
           {PASSWORD_FIELDS.map(renderField)}
 
-          <Text style={styles.label}>Hạng GPLX (không bắt buộc)</Text>
-          <View style={styles.licenseRow}>
+          <Text style={styles.label}>Hạng GPLX</Text>
+          <View style={[styles.licenseRow, fieldErrors.licenseClass && { marginBottom: 4 }]}>
             {LICENSE_CLASSES.map((cls) => {
               const selected = form.licenseClass === cls;
               return (
                 <TouchableOpacity
                   key={cls}
-                  style={[styles.licenseChip, selected && styles.licenseChipSelected]}
+                  style={[
+                    styles.licenseChip,
+                    selected && styles.licenseChipSelected,
+                    fieldErrors.licenseClass && !selected && { borderColor: colors.danger },
+                  ]}
                   onPress={() => setField('licenseClass')(selected ? '' : cls)}
                   disabled={isLoading}
                 >
@@ -246,8 +254,9 @@ export default function RegisterScreen() {
               );
             })}
           </View>
+          {fieldErrors.licenseClass ? <Text style={styles.fieldError}>{fieldErrors.licenseClass}</Text> : null}
 
-          {OPTIONAL_VEHICLE_FIELDS.map(renderField)}
+          {VEHICLE_FIELDS.map(renderField)}
 
           <TouchableOpacity
             style={[styles.checkboxContainer, fieldErrors.agree && { marginBottom: 4 }]}

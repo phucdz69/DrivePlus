@@ -44,16 +44,21 @@ export const markAllNotificationsRead = async () => {
 
 export const subscribeToNotifications = (userId, onInsert) => {
   if (!userId) return () => {};
-  const channel = supabase
-    .channel(`user_notifications_${userId}`)
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
-      (payload) => onInsert?.(payload.new),
-    )
-    .subscribe();
+  try {
+    const channel = supabase
+      .channel(`user_notifications_${userId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` },
+        (payload) => onInsert?.(payload.new),
+      )
+      .subscribe();
 
-  return () => {
-    supabase.removeChannel(channel);
-  };
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  } catch (err) {
+    console.warn('subscribeToNotifications failed:', err);
+    return () => {};
+  }
 };

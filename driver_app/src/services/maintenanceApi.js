@@ -93,44 +93,56 @@ export const driverQuoteMaintenance = async (id, { transportFee, repairQuote, no
   );
 };
 
+const uniqueChannelSuffix = () => `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
 // Theo dõi đơn đang làm (khách hủy, duyệt báo giá, đổi bước). Trả về hàm hủy đăng ký.
 export const subscribeToMaintenance = (id, { onChange, onStatus }) => {
   if (!supabase || !id) return () => {};
 
-  const channel = supabase
-    .channel(`maintenance_${id}`)
-    .on(
-      'postgres_changes',
-      { event: 'UPDATE', schema: 'public', table: 'maintenance_appointments', filter: `id=eq.${id}` },
-      (payload) => onChange?.(normalizeJob(payload.new)),
-    )
-    .subscribe((status) => onStatus?.(status));
+  try {
+    const channel = supabase
+      .channel(`maintenance_${id}_${uniqueChannelSuffix()}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'maintenance_appointments', filter: `id=eq.${id}` },
+        (payload) => onChange?.(normalizeJob(payload.new)),
+      )
+      .subscribe((status) => onStatus?.(status));
 
-  return () => {
-    supabase.removeChannel(channel);
-  };
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  } catch (err) {
+    console.warn('subscribeToMaintenance failed:', err);
+    return () => {};
+  }
 };
 
 // Theo dõi bảng đơn bảo dưỡng / đăng kiểm realtime (đơn mới mở, đơn đã có người nhận hoặc hủy).
 export const subscribeToMaintenanceBoard = ({ onInsert, onUpdate, onDelete } = {}) => {
   if (!supabase) return () => {};
 
-  const channel = supabase
-    .channel('maintenance_board_stream')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
-      onInsert?.(normalizeJob(payload.new)),
-    )
-    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
-      onUpdate?.(normalizeJob(payload.new)),
-    )
-    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
-      onDelete?.(payload.old),
-    )
-    .subscribe();
+  try {
+    const channel = supabase
+      .channel(`maintenance_board_${uniqueChannelSuffix()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+        onInsert?.(normalizeJob(payload.new)),
+      )
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+        onUpdate?.(normalizeJob(payload.new)),
+      )
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'maintenance_appointments' }, (payload) =>
+        onDelete?.(payload.old),
+      )
+      .subscribe();
 
-  return () => {
-    supabase.removeChannel(channel);
-  };
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  } catch (err) {
+    console.warn('subscribeToMaintenanceBoard failed:', err);
+    return () => {};
+  }
 };
 
 // Danh sách đơn bảo dưỡng / đăng kiểm đã hoàn thành của tài xế để gộp vào thu nhập.
