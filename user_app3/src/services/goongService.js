@@ -84,43 +84,81 @@ export const reverseGeocode = async (lat, lng) => {
   return { data: { address: first.formatted_address }, error: null };
 };
 
-// Tìm kiếm trung tâm đăng kiểm hoặc gara bảo dưỡng thực tế ở bất kỳ tỉnh/thành phố nào qua Goong Places
-export const searchServiceCenters = async (serviceType, queryText, coords = null) => {
+const haversineKm = (from, to) => {
+  if (!from || !to || from.latitude == null || to.latitude == null) return Infinity;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(to.latitude - from.latitude);
+  const dLng = toRad(to.longitude - from.longitude);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(from.latitude)) * Math.cos(toRad(to.latitude)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+};
+
+const fetchPredictions = async (input, coords, radiusKm) => {
+  const params = { input, limit: 10, more_compound: true };
+  if (coords?.latitude != null && coords?.longitude != null) {
+    params.location = `${coords.latitude},${coords.longitude}`;
+    if (radiusKm != null) params.radius = radiusKm;
+  }
+  const { data } = await request('/Place/AutoComplete', params);
+  return Array.isArray(data?.predictions) ? data.predictions : [];
+};
+
+// Tìm kiếm trung tâm đăng kiểm hoặc gara bảo dưỡng thực tế quanh GPS hoặc theo tỉnh/thành phố qua Goong Places.
+// Lưu ý: tham số `radius` của Goong /Place/AutoComplete tính theo KILÔMÉT (km), không phải mét.
+export const searchServiceCenters = async (serviceType, queryText, coords = null, areaHint = '') => {
   const isInspection = serviceType === 'inspection';
   const clean = String(queryText || '').trim();
   const lower = clean.toLowerCase();
+  const hint = String(areaHint || '').trim();
 
-  let input;
-  if (isInspection) {
-    input = clean
+  let predictions = [];
+  if (clean) {
+    const input = isInspection
       ? lower.includes('đăng kiểm') || lower.includes('dang kiem')
         ? clean
         : `Trung tâm đăng kiểm ${clean}`
-      : 'Trung tâm đăng kiểm';
-  } else {
-    input = clean
-      ? lower.includes('bảo dưỡng') ||
-        lower.includes('bao duong') ||
-        lower.includes('gara') ||
-        lower.includes('sửa xe') ||
-        lower.includes('ô tô')
+      : lower.includes('bảo dưỡng') ||
+          lower.includes('bao duong') ||
+          lower.includes('gara') ||
+          lower.includes('sửa xe') ||
+          lower.includes('ô tô')
         ? clean
-        : `Gara bảo dưỡng ô tô ${clean}`
-      : 'Gara bảo dưỡng sửa chữa ô tô';
+        : `Gara bảo dưỡng ô tô ${clean}`;
+    predictions = await fetchPredictions(input, coords, null);
+  } else {
+    const queries = isInspection
+      ? hint
+        ? ['Trung tâm đăng kiểm', `Trung tâm đăng kiểm ${hint}`]
+        : ['Trung tâm đăng kiểm']
+      : hint
+        ? [`Gara ô tô ${hint}`, `Bảo dưỡng ô tô ${hint}`, 'Gara ô tô']
+        : ['Gara ô tô', 'Bảo dưỡng sửa chữa ô tô'];
+
+    // Tìm bán kính gần (15 km) trước; nếu không có mới nới rộng lên 45 km.
+    for (const radiusKm of [15, 45]) {
+      const batches = await Promise.all(queries.map((q) => fetchPredictions(q, coords, radiusKm)));
+      const merged = [];
+      const seenIds = new Set();
+      for (const batch of batches) {
+        for (const pred of batch) {
+          if (pred?.place_id && !seenIds.has(pred.place_id)) {
+            seenIds.add(pred.place_id);
+            merged.push(pred);
+          }
+        }
+      }
+      predictions = merged;
+      if (predictions.length > 0) break;
+    }
   }
 
-  const params = { input, limit: 8 };
-  if (coords?.latitude != null && coords?.longitude != null) {
-    params.location = `${coords.latitude},${coords.longitude}`;
-    if (!clean) params.radius = 60000;
+  if (!predictions.length) {
+    return { data: [], error: null };
   }
 
-  const { data, error } = await request('/Place/AutoComplete', params);
-  if (error || !Array.isArray(data?.predictions)) {
-    return { data: [], error: error || null };
-  }
-
-  const topPredictions = data.predictions.slice(0, 6);
+  const topPredictions = predictions.slice(0, 12);
   const details = await Promise.all(
     topPredictions.map(async (pred) => {
       const detailRes = await request('/Place/Detail', { place_id: pred.place_id });
@@ -145,7 +183,16 @@ export const searchServiceCenters = async (serviceType, queryText, coords = null
     })
   );
 
-  return { data: details.filter(Boolean), error: null };
+  let results = details.filter(Boolean);
+  if (coords?.latitude != null && coords?.longitude != null) {
+    results.sort((a, b) => haversineKm(coords, a) - haversineKm(coords, b));
+    if (!clean) {
+      const nearby = results.filter((item) => haversineKm(coords, item) <= 50);
+      if (nearby.length > 0) results = nearby;
+    }
+  }
+
+  return { data: results, error: null };
 };
 
 export const searchInspectionCenters = (queryText, coords = null) =>

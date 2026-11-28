@@ -51,6 +51,15 @@ export default function MaintenanceCenterScreen() {
     };
   }, []);
 
+  const areaHint = useMemo(() => {
+    if (!pickupAddress) return '';
+    const parts = pickupAddress
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s && !/^vi[ệe]t\s*nam$/i.test(s));
+    return parts.slice(-2).join(', ');
+  }, [pickupAddress]);
+
   // Tự động gợi ý trung tâm đăng kiểm hoặc gara bảo dưỡng gần tọa độ hiện tại trên toàn quốc qua Goong Places
   useEffect(() => {
     const q = searchText.trim();
@@ -63,7 +72,8 @@ export default function MaintenanceCenterScreen() {
         const { data } = await searchServiceCenters(
           isInspection ? 'inspection' : 'periodic',
           q,
-          coordinates
+          coordinates,
+          areaHint
         );
         if (!cancelled && Array.isArray(data)) {
           setGoongCenters(data);
@@ -71,13 +81,13 @@ export default function MaintenanceCenterScreen() {
       } finally {
         if (!cancelled) setSearchingGoong(false);
       }
-    }, q.length >= 2 ? 400 : 50);
+    }, q.length >= 2 ? 400 : 120);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isInspection, coordinates, searchText]);
+  }, [isInspection, coordinates, searchText, areaHint]);
 
   // Nhận địa chỉ thủ công từ màn AddressSearchScreen khi khách tự chọn vị trí
   const picked = route.params?.pickedPlace;
@@ -176,19 +186,21 @@ export default function MaintenanceCenterScreen() {
           .includes(query);
       });
 
-    return list.sort((a, b) => {
+    list.sort((a, b) => {
       if (a.distanceKm != null && b.distanceKm != null) {
-        // Nếu cả 2 có khoảng cách: ưu tiên cơ sở đúng dịch vụ hơn trừ khi cơ sở đúng dịch vụ xa hơn > 25km
-        if (a.supportsRequested !== b.supportsRequested && Math.abs(a.distanceKm - b.distanceKm) < 25) {
-          return a.supportsRequested ? -1 : 1;
-        }
         return a.distanceKm - b.distanceKm;
-      }
-      if (a.supportsRequested !== b.supportsRequested) {
-        return a.supportsRequested ? -1 : 1;
       }
       return 0;
     });
+
+    // Khi không tìm kiếm theo tỉnh xa và đã có GPS: ưu tiên giữ các cơ sở thực sự gần (<= 50 km).
+    if (!query && coordinates) {
+      const within50 = list.filter((c) => c.distanceKm != null && c.distanceKm <= 50);
+      if (within50.length > 0) return within50;
+      return list.slice(0, 6);
+    }
+
+    return list;
   }, [centers, goongCenters, coordinates, isInspection, searchText]);
 
   const selectCenter = (center) => {
