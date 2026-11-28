@@ -15,6 +15,7 @@ grant update (
   is_online,
   lat,
   lng,
+  heading,
   active_services,
   vehicle_plate,
   vehicle_make,

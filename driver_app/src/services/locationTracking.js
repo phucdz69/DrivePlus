@@ -165,8 +165,12 @@ async function handleLocation(location) {
       const patch = { lat: coords.latitude, lng: coords.longitude };
       if (headingColumn && heading != null) patch.heading = heading;
       let { error } = await supabase.from('drivers').update(patch).eq('id', current.driverId);
-      if (error && 'heading' in patch && String(error.message).includes('heading')) {
-        // Chưa chạy migration 016: ghi lại không kèm hướng và thôi gửi cột này.
+      if (
+        error &&
+        'heading' in patch &&
+        (String(error.message).includes('heading') || String(error.message).toLowerCase().includes('permission'))
+      ) {
+        // Chưa chạy migration 016 hoặc bị thiếu quyền cột heading: ghi lại không kèm hướng và thôi gửi cột này.
         headingColumn = false;
         delete patch.heading;
         ({ error } = await supabase.from('drivers').update(patch).eq('id', current.driverId));
