@@ -78,6 +78,10 @@ export default function DispatchPage() {
 
   useEffect(() => {
     fetchOnlineDrivers()
+    const timer = setInterval(() => {
+      fetchOnlineDrivers()
+    }, 30000)
+    return () => clearInterval(timer)
   }, [selectedBooking])
 
   // Lắng nghe thay đổi Realtime từ Supabase
@@ -190,6 +194,7 @@ export default function DispatchPage() {
           <div>
             <span className="text-xs text-slate-500 font-medium block">Tài xế Online</span>
             <span className="text-xl font-extrabold text-emerald-600">{onlineDrivers.length}</span>
+            <span className="text-[10px] text-slate-400 block">Hoạt động ≤ 5 phút</span>
           </div>
         </div>
 

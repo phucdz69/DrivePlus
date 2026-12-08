@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatError, startDispatchWorker, DISPATCH_QUEUE_LIMIT } from '../src/services/dispatch.js';
+import { formatError, startDispatchWorker, markStaleDriversOffline, DISPATCH_QUEUE_LIMIT } from '../src/services/dispatch.js';
 
 function makeLog() {
   const logs = [];
@@ -179,4 +179,83 @@ test('startDispatchWorker fallback sang expire_offers và dispatch_due_bookings 
   );
   assert.equal(logs.filter((l) => l.level === 'warn' || l.level === 'error').length, 0);
   worker.stop();
+});
+
+function makeStaleMockAdmin({ drivers = [], bookings = [], maintenance = [] }) {
+  const updatedBatches = [];
+  const makeQuery = (table) => {
+    const filters = [];
+    const chain = {
+      select: () => chain,
+      eq: (col, val) => {
+        filters.push({ op: 'eq', col, val });
+        return chain;
+      },
+      in: (col, vals) => {
+        filters.push({ op: 'in', col, vals });
+        return chain;
+      },
+      update: (patch) => ({
+        in: async (col, vals) => {
+          updatedBatches.push({ table, patch, col, vals });
+          return { error: null };
+        },
+      }),
+      then: (resolve) => {
+        const source = table === 'drivers' ? drivers : table === 'bookings' ? bookings : maintenance;
+        const data = source.filter((row) =>
+          filters.every((f) => (f.op === 'eq' ? row[f.col] === f.val : f.vals.includes(row[f.col]))),
+        );
+        return resolve({ data, error: null });
+      },
+    };
+    return chain;
+  };
+  return { updatedBatches, from: makeQuery };
+}
+
+test('markStaleDriversOffline tắt online tài xế mất tín hiệu > 5 phút nhưng giữ nguyên tài xế mới hoạt động', async () => {
+  const nowMs = Date.UTC(2026, 11, 8, 15, 0, 0);
+  const admin = makeStaleMockAdmin({
+    drivers: [
+      { id: 'd-stale-old', is_online: true, location_updated_at: '2026-11-17T20:46:45Z' },
+      { id: 'd-stale-6m', is_online: true, location_updated_at: new Date(nowMs - 6 * 60 * 1000).toISOString() },
+      { id: 'd-fresh-2m', is_online: true, location_updated_at: new Date(nowMs - 2 * 60 * 1000).toISOString() },
+      { id: 'd-already-off', is_online: false, location_updated_at: '2026-11-17T20:46:45Z' },
+    ],
+  });
+  const { logs, log } = makeLog();
+  const res = await markStaleDriversOffline(admin, { staleMinutes: 5, log, nowMs });
+
+  assert.equal(res.error, null);
+  assert.equal(res.count, 2);
+  assert.deepEqual(admin.updatedBatches, [
+    { table: 'drivers', patch: { is_online: false }, col: 'id', vals: ['d-stale-old', 'd-stale-6m'] },
+  ]);
+  assert.match(logs[0].text, /2 tài xế/);
+});
+
+test('markStaleDriversOffline giữ tài xế bận cuốc/bảo dưỡng trong 30p nhưng vẫn tắt nếu bỏ quên > 30p', async () => {
+  const nowMs = Date.UTC(2026, 11, 8, 15, 0, 0);
+  const tenMinAgo = new Date(nowMs - 10 * 60 * 1000).toISOString();
+  const fortyFiveMinAgo = new Date(nowMs - 45 * 60 * 1000).toISOString();
+  const admin = makeStaleMockAdmin({
+    drivers: [
+      { id: 'd-busy-trip-10m', is_online: true, location_updated_at: tenMinAgo },
+      { id: 'd-busy-maint-10m', is_online: true, location_updated_at: tenMinAgo },
+      { id: 'd-busy-abandoned-45m', is_online: true, location_updated_at: fortyFiveMinAgo },
+      { id: 'd-idle-ghost', is_online: true, location_updated_at: tenMinAgo },
+    ],
+    bookings: [
+      { driver_id: 'd-busy-trip-10m', status: 'in_progress' },
+      { driver_id: 'd-busy-abandoned-45m', status: 'accepted' },
+    ],
+    maintenance: [{ driver_id: 'd-busy-maint-10m', driver_stage: 'at_center' }],
+  });
+  const { log } = makeLog();
+  const res = await markStaleDriversOffline(admin, { staleMinutes: 5, busyStaleMinutes: 30, log, nowMs });
+
+  assert.equal(res.error, null);
+  assert.equal(res.count, 2);
+  assert.deepEqual(admin.updatedBatches[0].vals, ['d-busy-abandoned-45m', 'd-idle-ghost']);
 });

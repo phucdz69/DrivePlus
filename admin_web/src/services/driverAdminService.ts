@@ -1,4 +1,5 @@
 import { getSupabase, supabase } from '@/lib/supabase'
+import { isDriverEffectivelyOnline } from '@/lib/driverPresence'
 
 export interface DriverRow {
   id: string
@@ -111,7 +112,11 @@ export const listDrivers = async (filter?: {
           vehicle_model: row.vehicle_model,
           vehicle_seats: row.vehicle_seats || 4,
           status: row.status,
-          is_online: Boolean(row.is_online),
+          is_online: isDriverEffectivelyOnline({
+            is_online: row.is_online,
+            location_updated_at: row.location_updated_at,
+            is_busy: false,
+          }),
           lat: row.lat,
           lng: row.lng,
           heading: row.heading,
@@ -126,7 +131,11 @@ export const listDrivers = async (filter?: {
       return { data: mapped, error: null }
     }
 
-    return { data: data as DriverRow[], error: null }
+    const normalized = ((data as DriverRow[]) || []).map((row) => ({
+      ...row,
+      is_online: isDriverEffectivelyOnline(row),
+    }))
+    return { data: normalized, error: null }
   } catch (err: any) {
     return { data: null, error: err }
   }

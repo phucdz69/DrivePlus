@@ -971,4 +971,48 @@ exception when others then
 end;
 $tracking$;
 
+-- ----------------------------------------------------------------------------
+-- 9. TỰ ĐỘNG ĐẶT OFFLINE TÀI XẾ KHÔNG HOẠT ĐỘNG QUÁ HẠN (5 PHÚT RẢNH / 30 PHÚT BẬN)
+-- ----------------------------------------------------------------------------
+create or replace function public.mark_stale_drivers_offline(
+  p_stale_minutes      int default 5,
+  p_busy_stale_minutes int default 30
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_idle_mins int := greatest(coalesce(p_stale_minutes, 5), 1);
+  v_busy_mins int := greatest(coalesce(p_busy_stale_minutes, 30), v_idle_mins);
+  v_count     int;
+begin
+  update public.drivers d
+     set is_online = false
+   where d.is_online = true
+     and (
+       coalesce(d.location_updated_at, d.updated_at, d.created_at) < now() - make_interval(mins => v_busy_mins)
+       or (
+         coalesce(d.location_updated_at, d.updated_at, d.created_at) < now() - make_interval(mins => v_idle_mins)
+         and not exists (
+           select 1 from public.bookings b
+            where b.driver_id = d.id
+              and b.status in ('accepted', 'arrived', 'in_progress')
+         )
+         and not exists (
+           select 1 from public.maintenance_appointments m
+            where m.driver_id = d.id
+              and m.driver_stage in ('accepted', 'arrived', 'picked_up', 'at_center', 'returning')
+         )
+       )
+     );
+
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+revoke execute on function public.mark_stale_drivers_offline(int, int) from public, anon, authenticated;
+
 commit;

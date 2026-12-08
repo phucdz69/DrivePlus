@@ -7,7 +7,7 @@ import React, {
   useReducer,
   useRef,
 } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useAuth } from './AuthContext';
 import { initialState, PHASE, rideReducer } from '../state/rideMachine';
 import { ACTIVE_STATUSES } from '../constants/bookingStatus';
@@ -37,6 +37,7 @@ const DriverSessionContext = createContext(undefined);
 
 // Chừa 500ms cho độ trễ mạng để đồng hồ máy không "thắng" server.
 const DEADLINE_SAFETY_MS = 500;
+const STALE_ONLINE_MS = 5 * 60 * 1000;
 
 // Hạn dùng dựa trên khoảng cách expires_at - created_at (cùng giờ server), không so với giờ máy.
 const decorateOffer = (offer) => {
@@ -100,9 +101,20 @@ export const DriverSessionProvider = ({ children }) => {
     }
 
     const pending = await getMyPendingOffer();
-    if (pending.error || !pending.data) return;
+    if (!pending.error && pending.data) {
+      if (stateRef.current.phase === PHASE.IDLE) {
+        dispatch({ type: 'OFFER_IN', offer: decorateOffer(pending.data) });
+      }
+      return;
+    }
+
+    // Nếu server (worker/cron) đã chuyển tài xế về offline do quá hạn không hoạt động thì đồng bộ lại UI.
     if (stateRef.current.phase === PHASE.IDLE) {
-      dispatch({ type: 'OFFER_IN', offer: decorateOffer(pending.data) });
+      const prof = await getDriverProfile();
+      if (prof.data && prof.data.is_online === false && stateRef.current.phase === PHASE.IDLE) {
+        await stopDriverLocationTracking();
+        dispatch({ type: 'GO_OFFLINE' });
+      }
     }
   }, []);
 
@@ -115,6 +127,16 @@ export const DriverSessionProvider = ({ children }) => {
       const [profile, active] = await Promise.all([getDriverProfile(), getMyActiveBooking()]);
       if (cancelled || stateRef.current.phase !== PHASE.OFFLINE) return;
       if (!profile.data?.is_online && !active.data) return;
+
+      if (!active.data && profile.data?.is_online) {
+        const lastPing = profile.data.location_updated_at
+          ? new Date(profile.data.location_updated_at).getTime()
+          : 0;
+        if (!lastPing || Number.isNaN(lastPing) || Date.now() - lastPing > STALE_ONLINE_MS) {
+          await setOnline(false);
+          return;
+        }
+      }
 
       dispatch({ type: 'GO_ONLINE' });
       const tracking = await startDriverLocationTracking(driverId);
@@ -176,6 +198,18 @@ export const DriverSessionProvider = ({ children }) => {
     const hasActiveTrip = bookingId && ACTIVE_STATUSES.includes(bookingStatus);
     setTrackingMode(hasActiveTrip ? 'trip' : 'idle', hasActiveTrip ? bookingId : null);
   }, [isOnline, bookingId, bookingStatus]);
+
+  // Khi tài xế chạy bản Web và đóng tab lúc đang rảnh: cố gắng gửi yêu cầu chuyển về offline ngay.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !isOnline || bookingId || typeof window === 'undefined') return undefined;
+    const handlePageHide = () => {
+      setOnline(false);
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [isOnline, bookingId]);
 
   // Hết hạn lời mời theo đồng hồ cục bộ đã trừ độ trễ; server (cron) vẫn expire độc lập.
   const offerId = state.phase === PHASE.OFFERED ? state.offer?.id : null;

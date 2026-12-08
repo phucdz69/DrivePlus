@@ -281,6 +281,17 @@ begin
   join public.profiles p on p.id = d.id
   where d.status = 'approved'
     and d.is_online = true
+    and (
+      d.location_updated_at > now() - interval '5 minutes'
+      or (
+        d.location_updated_at > now() - interval '30 minutes'
+        and exists (
+          select 1 from public.bookings b
+           where b.driver_id = d.id
+             and b.status in ('accepted', 'arrived', 'in_progress')
+        )
+      )
+    )
     and d.lat is not null
     and d.lng is not null
     and (
@@ -478,7 +489,25 @@ select
   d.vehicle_seats,
   d.vehicle_type,
   d.status,
-  d.is_online,
+  (
+    d.is_online
+    and (
+      d.location_updated_at > now() - interval '5 minutes'
+      or (
+        d.location_updated_at > now() - interval '30 minutes'
+        and (
+          exists (
+            select 1 from public.bookings b
+             where b.driver_id = d.id and b.status in ('accepted', 'arrived', 'in_progress')
+          )
+          or exists (
+            select 1 from public.maintenance_appointments m
+             where m.driver_id = d.id and m.driver_stage in ('accepted', 'arrived', 'picked_up', 'at_center', 'returning')
+          )
+        )
+      )
+    )
+  ) as is_online,
   d.lat,
   d.lng,
   d.heading,

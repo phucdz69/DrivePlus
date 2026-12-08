@@ -11,7 +11,7 @@ const getUid = async () => {
 const notSignedIn = (error) => ({ data: null, error: error ?? new Error('Chưa đăng nhập') });
 
 const DRIVER_COLUMNS =
-  'id, status, is_online, lat, lng, national_id, vehicle_type, vehicle_plate, vehicle_make, vehicle_model, vehicle_seats, license_class';
+  'id, status, is_online, lat, lng, location_updated_at, national_id, vehicle_type, vehicle_plate, vehicle_make, vehicle_model, vehicle_seats, license_class';
 
 export const getDriverProfile = async () => {
   const { uid, error } = await getUid();

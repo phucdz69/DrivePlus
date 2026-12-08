@@ -1,4 +1,5 @@
 import { getSupabase, supabase } from '@/lib/supabase'
+import { isDriverEffectivelyOnline } from '@/lib/driverPresence'
 
 export interface BookingStop {
   address: string
@@ -157,7 +158,14 @@ export const getDriversInRadius = async (
     })
 
     if (!error && Array.isArray(data)) {
-      return { data: data as CandidateDriver[], error: null }
+      const freshDrivers = (data as CandidateDriver[]).filter((d) =>
+        isDriverEffectivelyOnline({
+          is_online: true,
+          location_updated_at: d.location_updated_at,
+          is_busy: d.is_busy,
+        })
+      )
+      return { data: freshDrivers, error: null }
     }
 
     // 2. Fallback nếu RPC chưa chạy: quét drivers online và tính khoảng cách phía client
@@ -202,6 +210,15 @@ export const getDriversInRadius = async (
 
     const candidates: CandidateDriver[] = []
     for (const d of driversData || []) {
+      if (
+        !isDriverEffectivelyOnline({
+          is_online: d.is_online,
+          location_updated_at: d.location_updated_at,
+          is_busy: false,
+        })
+      ) {
+        continue
+      }
       const p = profMap[d.id] || {}
       const dLat = Number(d.lat)
       const dLng = Number(d.lng)
@@ -300,6 +317,9 @@ export const subscribeToBookings = (onChange: () => void) => {
       onChange()
     })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'booking_offers' }, () => {
+      onChange()
+    })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'drivers' }, () => {
       onChange()
     })
     .subscribe()
