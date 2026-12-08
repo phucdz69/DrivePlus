@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -52,6 +52,8 @@ export default function DriverProfileScreen({ navigation }) {
   const [driver, setDriver] = useState(null);
   const [rating, setRating] = useState(null);
   const [driverCode, setDriverCode] = useState(null);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const copyTimerRef = useRef(null);
   const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
@@ -119,13 +121,23 @@ export default function DriverProfileScreen({ navigation }) {
     }
   };
 
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
   const handleShareCode = async () => {
-    if (!driverCode) return;
-    const result = await shareText(
-      `Mã tài xế DrivePlus của tôi: ${driverCode}. Nhập mã này ở mục “Tài xế quen” trong ứng dụng DrivePlus để đặt xe riêng với tôi.`,
-    );
-    if (result === 'copied') notify('Đã sao chép', 'Đã sao chép mã tài xế. Gửi cho khách quen của bạn.');
-    else if (result === 'failed') notify('Chưa chia sẻ được', `Bạn có thể đọc mã cho khách: ${driverCode}`);
+    const cleanCode = String(driverCode || '').trim();
+    if (!cleanCode) return;
+    const result = await shareText(cleanCode);
+    if (result === 'copied' || result === 'shared') {
+      setCopiedCode(true);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedCode(false), 2200);
+      return;
+    }
+    notify('Chưa sao chép được', `Bạn có thể nhập thủ công mã: ${cleanCode}`);
   };
 
   const handleSignOut = async () => {
@@ -247,15 +259,34 @@ export default function DriverProfileScreen({ navigation }) {
           <Text style={styles.codeLabel}>MÃ TÀI XẾ CỦA BẠN</Text>
           {driverCode ? (
             <>
-              <Text style={styles.codeValue} selectable accessibilityLabel={`Mã tài xế ${driverCode}`}>
-                {driverCode}
-              </Text>
+              <TouchableOpacity
+                onPress={handleShareCode}
+                activeOpacity={0.8}
+                style={styles.codeCopyRow}
+                accessibilityRole="button"
+                accessibilityLabel={`Sao chép mã tài xế ${driverCode}`}
+              >
+                <Text style={styles.codeValue} selectable>
+                  {driverCode}
+                </Text>
+              </TouchableOpacity>
               <Text style={styles.codeHint}>
                 Khách quen nhập mã này ở mục “Tài xế quen” để đặt xe riêng, đi dài ngày hoặc đi sân bay với bạn.
               </Text>
-              <TouchableOpacity style={styles.codeButton} onPress={handleShareCode} accessibilityRole="button">
-                <Ionicons name="share-social" size={18} color={colors.white} />
-                <Text style={styles.codeButtonText}>Chia sẻ mã</Text>
+              <TouchableOpacity
+                style={[styles.codeButton, copiedCode && styles.codeButtonCopied]}
+                onPress={handleShareCode}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+              >
+                <Ionicons
+                  name={copiedCode ? 'checkmark-circle' : 'copy-outline'}
+                  size={18}
+                  color={colors.white}
+                />
+                <Text style={styles.codeButtonText}>
+                  {copiedCode ? `Đã sao chép: ${driverCode}` : 'Sao chép mã'}
+                </Text>
               </TouchableOpacity>
             </>
           ) : (

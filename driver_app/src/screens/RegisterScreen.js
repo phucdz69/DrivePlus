@@ -124,26 +124,102 @@ export default function RegisterScreen() {
   };
 
   if (done) {
+    const isApproved = done === 'approved';
+    const isUnconfirmed = done === 'unconfirmed';
+    const statusLabel = isApproved
+      ? 'Hồ sơ đã được duyệt'
+      : isUnconfirmed
+        ? 'Chờ xác nhận email'
+        : 'Đang chờ DrivePlus duyệt';
+    const statusColor = isApproved
+      ? colors.success
+      : isUnconfirmed
+        ? colors.blue600
+        : colors.warning;
+    const statusBg = isApproved
+      ? colors.successBg
+      : isUnconfirmed
+        ? colors.blue50
+        : colors.warningBg;
+    const subtitleText = isApproved
+      ? 'Chúc mừng bạn đã trở thành đối tác DrivePlus. Bạn có thể đăng nhập và bật trực tuyến để nhận chuyến ngay.'
+      : isUnconfirmed
+        ? 'Vui lòng kiểm tra hộp thư để xác nhận email, sau đó đăng nhập lại. Hồ sơ tài xế sẽ được tạo và chuyển bộ phận quản trị xét duyệt.'
+        : 'Thông tin CCCD, giấy phép lái xe và phương tiện của bạn đã được ghi nhận. Sau khi quản trị viên duyệt, bạn có thể đăng nhập và bắt đầu nhận chuyến.';
+
+    const onboardingSteps = [
+      {
+        num: '✓',
+        done: true,
+        title: 'Tiếp nhận hồ sơ',
+        desc: 'Thông tin cá nhân, CCCD, GPLX và phương tiện đã được gửi thành công.',
+      },
+      {
+        num: '2',
+        done: isApproved,
+        title: 'Quản trị viên xét duyệt',
+        desc: isApproved
+          ? 'Hồ sơ của bạn đã được hệ thống phê duyệt.'
+          : 'Đội ngũ DrivePlus sẽ kiểm tra và duyệt hồ sơ của bạn trong thời gian sớm nhất.',
+      },
+      {
+        num: '3',
+        done: false,
+        title: 'Đăng nhập & bật trực tuyến',
+        desc: 'Vào ứng dụng Tài xế, bật Trực tuyến và bắt đầu nhận cuốc ngay.',
+      },
+    ];
+
     return (
       <SafeAreaView style={styles.safeArea}>
-        <View style={styles.successWrap}>
-          <Ionicons name="checkmark-circle" size={64} color={colors.success} />
-          <Text style={styles.title}>Đăng ký thành công</Text>
-          <Text style={styles.subtitle}>
-            {done === 'approved'
-              ? 'Hồ sơ của bạn đã được duyệt. Bạn có thể đăng nhập và bắt đầu nhận chuyến.'
-              : done === 'unconfirmed'
-                ? 'Hãy xác nhận email trong hộp thư rồi đăng nhập. Hồ sơ tài xế sẽ được tạo ở lần đăng nhập đầu tiên và chờ DrivePlus duyệt.'
-                : 'Hồ sơ của bạn đang chờ DrivePlus duyệt. Sau khi được duyệt, bạn có thể đăng nhập và bắt đầu nhận chuyến.'}
-          </Text>
-          <TouchableOpacity
-            style={styles.primaryButton}
-            onPress={() => navigation.navigate(NavigationName.Login)}
-            accessibilityRole="button"
-          >
-            <Text style={styles.primaryButtonText}>Về đăng nhập</Text>
-          </TouchableOpacity>
-        </View>
+        <ScrollView contentContainerStyle={styles.successScroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.successCard}>
+            <View style={styles.successHalo}>
+              <View style={styles.successRing}>
+                <View style={styles.successIconCircle}>
+                  <Ionicons name="checkmark" size={38} color={colors.white} />
+                </View>
+              </View>
+            </View>
+
+            <View style={[styles.statusPill, { backgroundColor: statusBg }]}>
+              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+              <Text style={[styles.statusPillText, { color: statusColor }]}>{statusLabel}</Text>
+            </View>
+
+            <Text style={styles.successTitle}>Đăng ký tài xế thành công!</Text>
+            <Text style={styles.successSubtitle}>{subtitleText}</Text>
+
+            <View style={styles.stepsBox}>
+              {onboardingSteps.map((step, idx) => (
+                <View
+                  key={step.title}
+                  style={[styles.stepRow, idx === onboardingSteps.length - 1 && { marginBottom: 0 }]}
+                >
+                  <View style={[styles.stepBadge, step.done && styles.stepBadgeDone]}>
+                    <Text style={[styles.stepBadgeText, step.done && styles.stepBadgeTextDone]}>
+                      {step.num}
+                    </Text>
+                  </View>
+                  <View style={styles.stepContent}>
+                    <Text style={styles.stepTitle}>{step.title}</Text>
+                    <Text style={styles.stepDesc}>{step.desc}</Text>
+                  </View>
+                </View>
+              ))}
+            </View>
+
+            <TouchableOpacity
+              style={styles.successButton}
+              onPress={() => navigation.navigate(NavigationName.Login)}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+            >
+              <Ionicons name="log-in-outline" size={20} color={colors.white} />
+              <Text style={styles.successButtonText}>Về trang đăng nhập</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
