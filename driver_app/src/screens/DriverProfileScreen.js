@@ -1,10 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, ScrollView, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as LocalAuthentication from 'expo-local-authentication';
 import { useAuth } from '../context/AuthContext';
 import NavigationName from '../constants/NavigationName';
 import {
@@ -47,14 +45,13 @@ function MenuRow({ icon, label, detail, onPress, right }) {
 }
 
 export default function DriverProfileScreen({ navigation }) {
-  const { user, signOut, enableBiometrics, disableBiometrics } = useAuth();
+  const { user, signOut } = useAuth();
   const [profile, setProfile] = useState(null);
   const [driver, setDriver] = useState(null);
   const [rating, setRating] = useState(null);
   const [driverCode, setDriverCode] = useState(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const copyTimerRef = useRef(null);
-  const [biometricsEnabled, setBiometricsEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [signingOut, setSigningOut] = useState(false);
   const [editVisible, setEditVisible] = useState(false);
@@ -72,12 +69,11 @@ export default function DriverProfileScreen({ navigation }) {
 
   const loadProfile = useCallback(async () => {
     setLoading(true);
-    const [profileRes, driverRes, ratingRes, codeRes, preference] = await Promise.all([
+    const [profileRes, driverRes, ratingRes, codeRes] = await Promise.all([
       getMyProfile(),
       getDriverProfile(),
       getMyAverageRating(),
       getDriverCode(),
-      AsyncStorage.getItem('driver_biometrics_enabled'),
     ]);
     if (profileRes.error || driverRes.error) {
       notify('Không tải được hồ sơ', 'Vui lòng kiểm tra kết nối và thử lại.');
@@ -86,7 +82,6 @@ export default function DriverProfileScreen({ navigation }) {
     setDriver(driverRes.data);
     setRating(ratingRes.data);
     setDriverCode(codeRes.data?.driver_code ?? null);
-    setBiometricsEnabled(preference === 'true');
     setLoading(false);
   }, []);
 
@@ -95,31 +90,6 @@ export default function DriverProfileScreen({ navigation }) {
       loadProfile();
     }, [loadProfile]),
   );
-
-  const toggleBiometrics = async (enabled) => {
-    try {
-      if (enabled) {
-        const [hasHardware, isEnrolled] = await Promise.all([
-          LocalAuthentication.hasHardwareAsync(),
-          LocalAuthentication.isEnrolledAsync(),
-        ]);
-        if (!hasHardware || !isEnrolled) {
-          throw new Error('Thiết bị chưa cài đặt vân tay hoặc Face ID.');
-        }
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: 'Xác nhận đăng nhập sinh trắc học',
-          cancelLabel: 'Hủy',
-        });
-        if (!result.success) throw new Error('Xác thực sinh trắc học không thành công.');
-        await enableBiometrics();
-      } else {
-        await disableBiometrics();
-      }
-      setBiometricsEnabled(enabled);
-    } catch (error) {
-      notify('Không đổi được cài đặt', error.message || 'Vui lòng thử lại.');
-    }
-  };
 
   useEffect(() => {
     return () => {
@@ -316,20 +286,6 @@ export default function DriverProfileScreen({ navigation }) {
 
         <Text style={styles.sectionTitle}>Tài khoản & hỗ trợ</Text>
         <Card style={styles.menuCard}>
-          <MenuRow
-            icon="finger-print-outline"
-            label="Xác thực sinh trắc học"
-            detail="Ghi nhớ đăng nhập bằng Face ID / vân tay"
-            right={
-              <Switch
-                value={biometricsEnabled}
-                onValueChange={toggleBiometrics}
-                trackColor={{ false: colors.gray300, true: colors.blue200 }}
-                thumbColor={biometricsEnabled ? colors.velocityBlue : colors.gray50}
-              />
-            }
-          />
-          <View style={styles.separator} />
           <MenuRow
             icon="help-buoy-outline"
             label="Trung tâm trợ giúp"

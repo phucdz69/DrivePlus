@@ -14,7 +14,7 @@ import NavigationName from '../constants/NavigationName';
 import { autocomplete, getPlaceDetail } from '../services/goongService';
 import { styles } from './AddressSearchScreen.styles';
 
-const DEBOUNCE_MS = 500;
+const DEBOUNCE_MS = 280;
 
 // params: { field: 'pickup' | 'destination', returnTo?: tên màn cần quay về }
 export default function AddressSearchScreen() {

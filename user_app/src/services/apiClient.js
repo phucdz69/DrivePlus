@@ -17,6 +17,7 @@ const getBaseUrl = () => {
  * @returns {Promise<{ data: any, error: Error | null }>}
  */
 export const request = async (path, options = {}) => {
+  let timeoutId = null;
   try {
     const baseUrl = getBaseUrl();
     if (!baseUrl) {
@@ -57,10 +58,19 @@ export const request = async (path, options = {}) => {
 
     const url = `${baseUrl}${normalizedPath}`;
 
-    // 4. Gọi fetch
-    const { params: _ignoredParams, ...fetchOptions } = options;
+    // 4. Gọi fetch (hỗ trợ timeoutMs để không bị treo lâu khi server đang ngủ)
+    const { params: _ignoredParams, timeoutMs, ...fetchOptions } = options;
+    const controller =
+      timeoutMs > 0 && typeof AbortController !== 'undefined' && !fetchOptions.signal
+        ? new AbortController()
+        : null;
+    if (controller) {
+      timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    }
+
     const res = await fetch(url, {
       ...fetchOptions,
+      ...(controller ? { signal: controller.signal } : {}),
       headers,
     });
 
@@ -79,6 +89,8 @@ export const request = async (path, options = {}) => {
   } catch (err) {
     console.warn(`[API Lỗi] Kết nối thất bại tại ${path.split('?')[0]}: ${err?.message || err}`);
     return { data: null, error: err instanceof Error ? err : new Error(String(err)) };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
 };
 

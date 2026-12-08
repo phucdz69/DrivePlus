@@ -1,13 +1,14 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as LocalAuthentication from 'expo-local-authentication';
 import { supabase, isSupabaseConfigured, getSupabaseUnavailableError } from '../services/supabaseClient';
 import { getMyDriverRecord, registerDriverProfile } from '../services/authService';
 import { getErrorMessage } from '../utils/errors';
 
 const AuthContext = createContext(undefined);
 
-const BIOMETRIC_KEY = 'driver_biometrics_enabled';
+const LEGACY_BIOMETRIC_KEY = 'driver_biometrics_enabled';
+export const REMEMBER_LOGIN_KEY = 'driver_remember_login';
+export const REMEMBERED_EMAIL_KEY = 'driver_remembered_email';
 
 const authError = (message, code) => Object.assign(new Error(message), { code });
 
@@ -50,15 +51,12 @@ const assertApprovedDriver = async (user) => {
 
 export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null);
-  const [biometricSession, setBiometricSession] = useState(null);
   const [loading, setLoading] = useState(isSupabaseConfigured);
   const [lastError, setLastError] = useState('');
-  const biometricUnlocked = useRef(false);
 
-  // Đăng xuất và xóa thiết lập sinh trắc học khi phiên không hợp lệ cho app tài xế.
+  // Đăng xuất khi phiên không hợp lệ cho app tài xế.
   const rejectSession = async (reason) => {
     await supabase.auth.signOut();
-    await AsyncStorage.removeItem(BIOMETRIC_KEY);
     throw reason;
   };
 
@@ -66,26 +64,26 @@ export const AuthProvider = ({ children }) => {
     if (!isSupabaseConfigured) return undefined;
 
     let mounted = true;
-    let biometricRequired = false;
     let subscription;
 
     const initializeAuth = async () => {
       try {
-        biometricRequired = (await AsyncStorage.getItem(BIOMETRIC_KEY)) === 'true';
+        AsyncStorage.removeItem(LEGACY_BIOMETRIC_KEY).catch(() => {});
+        const rememberPref = await AsyncStorage.getItem(REMEMBER_LOGIN_KEY);
         const { data, error } = await supabase.auth.getSession();
         if (error) throw error;
 
-        if (biometricRequired && data.session) {
-          setBiometricSession(data.session);
-          setSession(null);
-        } else if (data.session) {
-          try {
-            await assertApprovedDriver(data.session.user);
-            if (mounted) setSession(data.session);
-          } catch (profileError) {
+        if (data.session) {
+          if (rememberPref === 'false') {
             await supabase.auth.signOut();
-            await AsyncStorage.removeItem(BIOMETRIC_KEY);
-            if (mounted) setLastError(profileError.message);
+          } else {
+            try {
+              await assertApprovedDriver(data.session.user);
+              if (mounted) setSession(data.session);
+            } catch (profileError) {
+              await supabase.auth.signOut();
+              if (mounted) setLastError(profileError.message);
+            }
           }
         }
       } catch (error) {
@@ -100,16 +98,10 @@ export const AuthProvider = ({ children }) => {
         if (!mounted) return;
         if (event === 'SIGNED_OUT') {
           setSession(null);
-          setBiometricSession(null);
           return;
         }
         // SIGNED_IN do signInWithPassword tự xử lý sau khi kiểm tra hồ sơ tài xế.
         if (!nextSession || event === 'SIGNED_IN') return;
-        if (biometricRequired && !biometricUnlocked.current) {
-          setBiometricSession(nextSession);
-          setSession(null);
-          return;
-        }
         if (event === 'TOKEN_REFRESHED') setSession(nextSession);
       });
       subscription = listener.data.subscription;
@@ -128,16 +120,16 @@ export const AuthProvider = ({ children }) => {
       session,
       user: session?.user ?? null,
       isAuthenticated: Boolean(session?.user),
-      biometricRequired: Boolean(biometricSession),
       loading,
       authError: lastError,
       clearAuthError: () => setLastError(''),
 
-      signInWithPassword: async ({ email, password }) => {
+      signInWithPassword: async ({ email, password, remember = true }) => {
         setLastError('');
         setSession(null);
         if (!supabase) throw getSupabaseUnavailableError('Đăng nhập');
-        const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const trimmedEmail = email.trim();
+        const { data, error } = await supabase.auth.signInWithPassword({ email: trimmedEmail, password });
         if (error) {
           setLastError(error.message);
           throw error;
@@ -152,8 +144,12 @@ export const AuthProvider = ({ children }) => {
             throw rejection;
           }
         }
-        biometricUnlocked.current = true;
-        setBiometricSession(null);
+        await AsyncStorage.setItem(REMEMBER_LOGIN_KEY, remember ? 'true' : 'false');
+        if (remember) {
+          await AsyncStorage.setItem(REMEMBERED_EMAIL_KEY, trimmedEmail);
+        } else {
+          await AsyncStorage.removeItem(REMEMBERED_EMAIL_KEY);
+        }
         setSession(data.session);
         return data;
       },
@@ -161,44 +157,9 @@ export const AuthProvider = ({ children }) => {
       signOut: async () => {
         const { error } = await supabase.auth.signOut();
         if (error) throw error;
-        await AsyncStorage.removeItem(BIOMETRIC_KEY);
-      },
-
-      enableBiometrics: () => AsyncStorage.setItem(BIOMETRIC_KEY, 'true'),
-      disableBiometrics: () => AsyncStorage.removeItem(BIOMETRIC_KEY),
-
-      authenticateBiometrically: async () => {
-        const [hasHardware, isEnrolled] = await Promise.all([
-          LocalAuthentication.hasHardwareAsync(),
-          LocalAuthentication.isEnrolledAsync(),
-        ]);
-        if (!hasHardware || !isEnrolled) {
-          throw new Error('Thiết bị chưa cài đặt vân tay hoặc Face ID.');
-        }
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: 'Xác thực tài xế DrivePlus',
-          cancelLabel: 'Hủy',
-        });
-        if (!result.success) throw new Error('Xác thực sinh trắc học không thành công.');
-
-        const { data, error } = await supabase.auth.getSession();
-        if (error) throw error;
-        const restored = data.session || biometricSession;
-        if (!restored) {
-          throw new Error('Không tìm thấy phiên đăng nhập đã lưu. Vui lòng đăng nhập bằng mật khẩu.');
-        }
-        try {
-          await assertApprovedDriver(restored.user);
-        } catch (profileError) {
-          await rejectSession(profileError);
-        }
-        biometricUnlocked.current = true;
-        setSession(restored);
-        setBiometricSession(null);
-        return restored;
       },
     }),
-    [biometricSession, lastError, loading, session],
+    [lastError, loading, session],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

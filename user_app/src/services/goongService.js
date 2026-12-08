@@ -22,14 +22,28 @@ const request = async (path, params) => {
   }
 };
 
-// Gợi ý địa chỉ khi người dùng gõ (gọi qua Backend /maps/autocomplete)
+// Gợi ý địa chỉ khi người dùng gõ (ưu tiên Backend /maps/autocomplete, tự fallback trực tiếp Goong nếu Backend đang ngủ)
 export const autocomplete = async (input) => {
-  if (!input || input.trim().length < 3) return { data: [], error: null };
+  const trimmed = input?.trim();
+  if (!trimmed || trimmed.length < 3) return { data: [], error: null };
   const { data, error } = await apiRequest('/maps/autocomplete', {
-    params: { input: input.trim() },
+    params: { input: trimmed },
+    timeoutMs: 2500,
   });
-  if (error) return { data: [], error };
-  const list = (data?.predictions ?? []).map((p) => ({
+
+  let predictions = data?.predictions;
+  if (error && API_KEY) {
+    const direct = await request('/Place/AutoComplete', { input: trimmed, limit: 8 });
+    if (!direct.error && Array.isArray(direct.data?.predictions)) {
+      predictions = direct.data.predictions;
+    } else {
+      return { data: [], error };
+    }
+  } else if (error) {
+    return { data: [], error };
+  }
+
+  const list = (predictions ?? []).map((p) => ({
     placeId: p.place_id,
     description: p.description,
   }));
@@ -54,14 +68,23 @@ export const getPlaceDetail = async (placeId) => {
   };
 };
 
-// Tính quãng đường (km) và thời gian (phút) giữa 2 điểm (gọi qua Backend /maps/direction)
+// Tính quãng đường (km) và thời gian (phút) giữa 2 điểm (ưu tiên Backend, fallback Goong trực tiếp nếu Backend đang khởi động)
 export const getDirections = async (from, to) => {
-  const { data, error } = await apiRequest('/maps/direction', {
-    params: {
-      origin: `${from.lat},${from.lng}`,
-      destination: `${to.lat},${to.lng}`,
-    },
+  const origin = `${from.lat},${from.lng}`;
+  const destination = `${to.lat},${to.lng}`;
+  let { data, error } = await apiRequest('/maps/direction', {
+    params: { origin, destination },
+    timeoutMs: 4000,
   });
+
+  if (error && API_KEY) {
+    const direct = await request('/Direction', { origin, destination, vehicle: 'car' });
+    if (!direct.error && direct.data?.routes?.[0]?.legs?.[0]) {
+      data = direct.data;
+      error = null;
+    }
+  }
+
   if (error) return { data: null, error };
   const leg = data?.routes?.[0]?.legs?.[0];
   if (!leg) return { data: null, error: new Error('Không tìm được đường đi') };

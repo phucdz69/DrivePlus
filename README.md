@@ -84,7 +84,7 @@ flowchart LR
 * **Nhận cuốc Realtime đếm ngược 15 giây:** Chuông báo + thẻ mời tức thì với đầy đủ điểm đón/trả, quãng đường và thu nhập dự kiến; tự động đồng bộ lại cuốc đang chạy nếu mở lại app hoặc mất kết nối tạm thời.
 * **Điều hướng theo từng chặng & Điểm dừng:** Cập nhật trạng thái mượt mà từ đón khách → qua từng điểm dừng → hoàn thành chuyến.
 * **Xử lý đơn Bảo dưỡng & Đăng kiểm có kiểm chứng:** Nhận đơn từ bảng đơn mở, gửi báo giá chi phí nhận/giao + chi phí cơ sở cho khách duyệt, và bắt buộc **chụp đủ 4 góc ảnh bàn giao xe** khi nhận & trả xe.
-* **Thống kê thu nhập & Tiện ích cá nhân:** Theo dõi doanh thu hôm nay, biểu đồ 7 ngày gần nhất, tỷ lệ nhận cuốc, đăng nhập sinh trắc học (**Vân tay / Face ID**), **Sao chép nhanh mã tài xế** một chạm và tự động chuyển Offline an toàn khi đóng app.
+* **Thống kê thu nhập & Tiện ích cá nhân:** Theo dõi doanh thu hôm nay, biểu đồ 7 ngày gần nhất, tỷ lệ nhận cuốc, tùy chọn **Ghi nhớ đăng nhập**, **Sao chép nhanh mã tài xế** một chạm và tự động chuyển Offline an toàn khi đóng app.
 
 ---
 
