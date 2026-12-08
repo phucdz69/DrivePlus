@@ -94,4 +94,35 @@ export const styles = StyleSheet.create({
   },
   modalAction: { color: '#1D4ED8', fontSize: 14, fontWeight: '600' },
   modalTitle: { color: '#0F172A', fontSize: 15, fontWeight: '700' },
+  slotRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  slotChip: {
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#F8FAFC',
+  },
+  slotChipActive: {
+    borderColor: '#2563EB',
+    backgroundColor: '#EFF6FF',
+  },
+  slotLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  slotLabelActive: {
+    color: '#1D4ED8',
+  },
+  slotDesc: {
+    fontSize: 10,
+    color: '#64748B',
+    marginTop: 2,
+  },
 });

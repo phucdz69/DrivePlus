@@ -3,7 +3,6 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   ScrollView,
   Text,
   TextInput,
@@ -11,11 +10,13 @@ import {
   View,
   Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
 import { useAuth } from '../context/AuthContext';
+import { INSPECTION_SESSION_SLOTS } from '../data/maintenanceData';
 import { styles } from './MaintenanceTimeScreen.styles';
 
 const formatDate = (value) => {
@@ -36,17 +37,57 @@ const formatTime = (value) =>
     .toString()
     .padStart(2, '0')}`;
 
+const getDefaultInspectionDate = () => {
+  const d = new Date();
+  // Nếu hiện tại đã quá giờ làm việc hành chính trạm đăng kiểm, mặc định gợi ý 08:00 sáng mai
+  if (d.getHours() >= 16 || d.getHours() < 7) {
+    d.setDate(d.getDate() + (d.getHours() >= 16 ? 1 : 0));
+    d.setHours(8, 0, 0, 0);
+  }
+  return d;
+};
+
 export default function MaintenanceTimeScreen() {
   const navigation = useNavigation();
   const { params = {} } = useRoute();
+  const isInspection = params.serviceType === 'inspection';
   const { profile } = useAuth();
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
   const [phone, setPhone] = useState(profile?.phone ?? '');
   const [pickupAddress, setPickupAddress] = useState(params.pickupAddress ?? '');
-  const [scheduledAt, setScheduledAt] = useState(new Date());
-  const [pickerDate, setPickerDate] = useState(new Date());
+  const [scheduledAt, setScheduledAt] = useState(() =>
+    isInspection ? getDefaultInspectionDate() : new Date()
+  );
+  const [pickerDate, setPickerDate] = useState(() =>
+    isInspection ? getDefaultInspectionDate() : new Date()
+  );
   const [pickerMode, setPickerMode] = useState('date');
   const [showPicker, setShowPicker] = useState(false);
+
+  const applySessionSlot = (slot) => {
+    const next = new Date(scheduledAt);
+    next.setHours(slot.hour, slot.minute, 0, 0);
+    // Nếu chọn ca hôm nay mà giờ đó đã qua thì chuyển sang ngày mai
+    if (next.getTime() < Date.now() - 5 * 60 * 1000) {
+      next.setDate(next.getDate() + 1);
+    }
+    setScheduledAt(next);
+  };
+
+  const outsideWorkingHours =
+    isInspection &&
+    (scheduledAt.getDay() === 0 ||
+      scheduledAt.getHours() < 7 ||
+      (scheduledAt.getHours() === 7 && scheduledAt.getMinutes() < 30) ||
+      scheduledAt.getHours() >= 17);
+
+  const showAlert = (title, message) => {
+    if (Platform.OS === 'web') {
+      window.alert(message ? `${title}\n\n${message}` : title);
+      return;
+    }
+    Alert.alert(title, message);
+  };
 
   const openPicker = (mode) => {
     setPickerMode(mode);
@@ -70,23 +111,23 @@ export default function MaintenanceTimeScreen() {
 
   const handleContinue = () => {
     if (!params.centerId || !params.vehicleName) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng quay lại chọn xe và cơ sở bảo dưỡng.');
+      showAlert('Thiếu thông tin', 'Vui lòng quay lại chọn xe và cơ sở bảo dưỡng.');
       return;
     }
     if (!fullName.trim()) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập họ và tên người liên hệ.');
+      showAlert('Thiếu thông tin', 'Vui lòng nhập họ và tên người liên hệ.');
       return;
     }
     if (!/^0\d{9}$/.test(phone.trim())) {
-      Alert.alert('Số điện thoại không hợp lệ', 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.');
+      showAlert('Số điện thoại không hợp lệ', 'Số điện thoại phải gồm 10 số và bắt đầu bằng 0.');
       return;
     }
     if (!pickupAddress.trim()) {
-      Alert.alert('Thiếu địa chỉ', 'Vui lòng nhập địa chỉ để DrivePlus nhận xe.');
+      showAlert('Thiếu địa chỉ', 'Vui lòng nhập địa chỉ để DrivePlus nhận xe.');
       return;
     }
     if (scheduledAt.getTime() < Date.now() - 5 * 60 * 1000) {
-      Alert.alert('Thời gian không hợp lệ', 'Thời gian nhận xe không được ở quá khứ.');
+      showAlert('Thời gian không hợp lệ', 'Thời gian nhận xe không được ở quá khứ.');
       return;
     }
 
@@ -127,7 +168,9 @@ export default function MaintenanceTimeScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Cơ sở đã chọn</Text>
+            <Text style={styles.cardTitle}>
+              {isInspection ? 'Trung tâm đăng kiểm đã chọn' : 'Cơ sở đã chọn'}
+            </Text>
             <Text style={styles.centerName}>{params.centerName || 'Chưa chọn cơ sở'}</Text>
             <Text style={styles.centerAddress}>{params.centerAddress || ''}</Text>
           </View>
@@ -194,13 +237,47 @@ export default function MaintenanceTimeScreen() {
                 <Text style={styles.dateTimeText}>{formatTime(scheduledAt)}</Text>
               </TouchableOpacity>
             </View>
+            {isInspection ? (
+              <>
+                <View style={styles.slotRow}>
+                  {INSPECTION_SESSION_SLOTS.map((slot) => {
+                    const active =
+                      scheduledAt.getHours() === slot.hour &&
+                      scheduledAt.getMinutes() === slot.minute;
+                    return (
+                      <TouchableOpacity
+                        key={slot.id}
+                        style={[styles.slotChip, active && styles.slotChipActive]}
+                        onPress={() => applySessionSlot(slot)}
+                      >
+                        <Text style={[styles.slotLabel, active && styles.slotLabelActive]}>
+                          {slot.label}
+                        </Text>
+                        <Text style={styles.slotDesc}>{slot.desc}</Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+                <Text
+                  style={[
+                    styles.addressHint,
+                    outsideWorkingHours && { color: '#D97706', fontWeight: '600' },
+                  ]}
+                >
+                  {outsideWorkingHours
+                    ? 'Lưu ý: Các trạm đăng kiểm thường nghỉ Chủ nhật và ngoài giờ hành chính (07:30 – 17:00).'
+                    : 'Gợi ý: Nên đặt lịch vào Ca sáng hoặc Đầu chiều (T2 – sáng T7) để làm thủ tục nhanh trong ngày.'}
+                </Text>
+              </>
+            ) : null}
           </View>
 
           <View style={styles.notice}>
             <Ionicons name="information-circle-outline" size={20} color="#1D4ED8" />
             <Text style={styles.noticeText}>
-              Phí nhận xe và giao trả chưa được tính ở bước này. DrivePlus sẽ xác nhận phí với
-              bạn trước khi điều phối.
+              {isInspection
+                ? 'Tài xế sẽ gửi báo giá tổng (phí nhận/giao làm thủ tục hộ + lệ phí theo biên lai trạm) để bạn duyệt và thanh toán.'
+                : 'Phí nhận xe và giao trả chưa được tính ở bước này. DrivePlus sẽ xác nhận phí với bạn trước khi điều phối.'}
             </Text>
           </View>
 
@@ -235,15 +312,42 @@ export default function MaintenanceTimeScreen() {
                 <Text style={styles.modalAction}>Xong</Text>
               </TouchableOpacity>
             </View>
-            <DateTimePicker
-              value={pickerDate}
-              mode={pickerMode}
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              onChange={handlePickerChange}
-              locale="vi-VN"
-              textColor="#000000"
-              themeVariant="light"
-            />
+            {Platform.OS === 'web' ? (
+              <View style={{ padding: 16 }}>
+                <input
+                  type={pickerMode === 'date' ? 'date' : 'time'}
+                  value={
+                    pickerMode === 'date'
+                      ? `${pickerDate.getFullYear()}-${String(pickerDate.getMonth() + 1).padStart(2, '0')}-${String(pickerDate.getDate()).padStart(2, '0')}`
+                      : `${String(pickerDate.getHours()).padStart(2, '0')}:${String(pickerDate.getMinutes()).padStart(2, '0')}`
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (!val) return;
+                    const next = new Date(pickerDate);
+                    if (pickerMode === 'date') {
+                      const [y, m, d] = val.split('-').map(Number);
+                      if (y && m && d) next.setFullYear(y, m - 1, d);
+                    } else {
+                      const [hh, mm] = val.split(':').map(Number);
+                      if (!isNaN(hh) && !isNaN(mm)) next.setHours(hh, mm, 0, 0);
+                    }
+                    setPickerDate(next);
+                  }}
+                  style={{ width: '100%', padding: 12, fontSize: 16, borderRadius: 8, border: '1px solid #CBD5E1' }}
+                />
+              </View>
+            ) : (
+              <DateTimePicker
+                value={pickerDate}
+                mode={pickerMode}
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={handlePickerChange}
+                locale="vi-VN"
+                textColor="#000000"
+                themeVariant="light"
+              />
+            )}
           </View>
         </View>
       </Modal>

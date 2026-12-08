@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { supabase, isSupabaseConfigured } from '../services/supabaseClient';
-import { getCurrentProfile, getMyProfile, signOut } from '../services/authService';
+import { supabase } from '../services/supabaseClient';
+import { getMyProfile, signOut } from '../services/authService';
 
 const AuthContext = createContext(null);
 
@@ -27,19 +27,6 @@ export const AuthProvider = ({ children }) => {
   };
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) {
-      (async () => {
-        const { data } = await getCurrentProfile();
-        if (data) {
-          setProfile(data);
-          setUserRole(data.role || 'user');
-          setIsAuthenticated(true);
-        }
-        setIsLoading(false);
-      })();
-      return;
-    }
-
     // Chạy khi mở app (khôi phục session cũ), đăng nhập, đăng xuất
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       // setTimeout để tránh gọi Supabase ngay bên trong callback (có thể bị treo)
@@ -56,11 +43,9 @@ export const AuthProvider = ({ children }) => {
   };
 
   // Tạm giữ mock login để các màn cũ chưa bị vỡ, sẽ bỏ sau
-  const login = (role = 'user', nextProfile = null) => {
+  const login = (role = 'user') => {
     setUserRole(role);
-    setProfile(nextProfile || { id: 'local-user', full_name: 'Người dùng', email: '', role });
     setIsAuthenticated(true);
-    setIsLoading(false);
   };
 
   const logout = async () => {

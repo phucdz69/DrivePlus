@@ -1,0 +1,15 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Dependencies & logs
+node_modules/
+*.log
+.DS_Store
+
+# Local SQL backups & IDE runtime hooks (keep locally, do not push)
+backup_supabase/
+supabase_my_partner/
+.github/modernize/

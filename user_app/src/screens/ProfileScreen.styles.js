@@ -33,6 +33,8 @@ export const styles = StyleSheet.create({
     color: '#1F2937',
   },
   inputDisabled: { backgroundColor: '#F1F5F9' },
+  inputError: { borderColor: '#EF4444', backgroundColor: '#FEF2F2' },
+  fieldError: { fontSize: 12, color: '#DC2626', fontWeight: '500', marginTop: 4, marginLeft: 4 },
   disabledText: { fontSize: 14, color: '#64748B' },
   hint: { fontSize: 12, color: '#94A3B8', marginTop: 6 },
   saveBtn: {
@@ -45,4 +47,17 @@ export const styles = StyleSheet.create({
   },
   saveBtnDisabled: { backgroundColor: '#9CA3AF' },
   saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    height: 50,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    backgroundColor: '#FFFFFF',
+    marginTop: 14,
+  },
+  logoutBtnText: { color: '#DC2626', fontSize: 15, fontWeight: '600' },
 });

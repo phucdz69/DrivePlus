@@ -8,10 +8,9 @@ const TIERS = [
 
 // Hệ số theo loại xe (số mẫu, không phải giá chính thức)
 const CAR_MULTIPLIER = {
+  motorbike: 0.4,
   '4seats': 1,
   '7seats': 1.2,
-  '16seats': 1.8,
-  luxury: 1.6,
 };
 
 export const calculateFare = (distanceKm, carType = '4seats') => {

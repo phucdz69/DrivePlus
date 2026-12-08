@@ -109,6 +109,85 @@ export const styles = StyleSheet.create({
     height: 8,
   },
 
+  greenDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#16A34A',
+  },
+
+  // Danh sách điểm đón kiểu Xanh SM
+  pickListContainer: {
+    gap: 8,
+  },
+  pickupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F0FDF4',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#DCFCE7',
+  },
+  pickupBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#16A34A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  pickupBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+
+  // Danh sách điểm đến kiểu Xanh SM
+  destListContainer: {
+    marginTop: 8,
+    gap: 8,
+  },
+  destRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  destBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: '#EA580C',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  destBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  destTextBtn: {
+    flex: 1,
+    paddingVertical: 4,
+  },
+  destAddressText: {
+    fontSize: 13,
+    color: '#1E293B',
+    fontWeight: '500',
+  },
+  destActionBtn: {
+    padding: 6,
+    marginLeft: 2,
+  },
+
   // Chọn ngày đón & giờ đón
   dateTimeRow: {
     flexDirection: 'row',

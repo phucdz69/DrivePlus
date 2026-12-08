@@ -7,13 +7,14 @@ import {
   Animated,
   StyleSheet,
   Dimensions,
-  SafeAreaView,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../context/AuthContext';
 import { useNavigation } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
+import { confirmAction, showAlert } from '../utils/notify';
 
 const MENU_WIDTH = Math.min(Dimensions.get('window').width * 0.78, 320);
 
@@ -47,20 +48,20 @@ const fade = useRef(new Animated.Value(0)).current;
   }, [visible]);
 
   const handleLogout = () => {
-    Alert.alert('Đăng xuất', 'Bạn có chắc muốn đăng xuất?', [
-      { text: 'Hủy', style: 'cancel' },
-      {
-        text: 'Đăng xuất',
-        style: 'destructive',
-        onPress: async () => {
-          onClose();
-          await logout();
-        },
+    confirmAction({
+      title: 'Đăng xuất',
+      message: 'Bạn có chắc muốn đăng xuất?',
+      confirmText: 'Đăng xuất',
+      cancelText: 'Hủy',
+      destructive: true,
+      onConfirm: async () => {
+        onClose();
+        await logout();
       },
-    ]);
+    });
   };
 
-  const comingSoon = () => Alert.alert('Thông báo', 'Tính năng đang được phát triển.');
+  const comingSoon = () => showAlert('Thông báo', 'Tính năng đang được phát triển.');
   const initial = (profile?.full_name || 'U').charAt(0).toUpperCase();
 
   return (

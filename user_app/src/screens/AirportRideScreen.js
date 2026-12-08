@@ -5,20 +5,21 @@ import {
   TouchableOpacity,
   ScrollView,
   TextInput,
-  SafeAreaView,
   Switch,
   Modal,
   Platform,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { styles } from './AirportRideScreen.styles';
 import NavigationName from '../constants/NavigationName';
 import GoongMap from '../components/GoongMap';
-import PreferredDriverBanner from '../components/PreferredDriverBanner';
-import { createBooking } from '../services/bookingService';
+import PaymentMethodPicker from '../components/PaymentMethodPicker';
+import { calculateFare, formatPrice } from '../utils/pricing';
+import { createBooking, getQuote, formatErrorMessage } from '../services/bookingService';
 import { getDirections } from '../services/goongService';
 import { useCurrentPickup } from '../hooks/useCurrentPickup';
 import {
@@ -31,13 +32,6 @@ import {
 export default function AirportRideScreen() {
   const navigation = useNavigation();
   const route = useRoute(); // chỉ dùng để nhận dữ liệu từ màn tìm địa chỉ
-
-  // Đặt riêng cho một tài xế yêu thích (từ màn Tài xế quen); null = điều phối thường
-  const [preferredDriver, setPreferredDriver] = useState(route.params?.preferredDriver ?? null);
-  const routeDriver = route.params?.preferredDriver;
-  useEffect(() => {
-    if (routeDriver) setPreferredDriver(routeDriver);
-  }, [routeDriver]);
 
   // Sân bay: mặc định theo GPS (sân bay gần nhất), người dùng đổi được
   const [selectedAirport, setSelectedAirport] = useState(DEFAULT_AIRPORT);
@@ -66,6 +60,7 @@ export default function AirportRideScreen() {
   // Tùy chọn bổ sung
   const [bulkyLuggage, setBulkyLuggage] = useState(false);
   const [parkingFeeIncluded, setParkingFeeIncluded] = useState(true);
+  const [paymentMethod, setPaymentMethod] = useState('cash');
   const [isLoading, setIsLoading] = useState(false);
 
   // Modal Sân bay
@@ -126,6 +121,53 @@ export default function AirportRideScreen() {
       cancelled = true;
     };
   }, [pickupCoord, destCoord]);
+
+  // Báo giá từ server backend (/bookings/quote)
+  const [quote, setQuote] = useState(null); // { fare, multiplier, surgeNames, isEstimated }
+
+  useEffect(() => {
+    if (!pickupCoord || !destCoord) {
+      setQuote(null);
+      return;
+    }
+    let cancelled = false;
+
+    getQuote({
+      pickup: pickupCoord,
+      dropoff: destCoord,
+      carType,
+      distanceKm: routeInfo?.distanceKm,
+    }).then(({ data, error }) => {
+      if (cancelled) return;
+      if (data && data.fare != null) {
+        setQuote({
+          fare: data.fare,
+          multiplier: data.multiplier,
+          surgeNames: data.surgeNames,
+          isEstimated: false,
+        });
+      } else {
+        // Fallback khi backend không trả lời được
+        const fallbackFare = routeInfo?.distanceKm
+          ? calculateFare(routeInfo.distanceKm, carType)
+          : null;
+        setQuote({
+          fare: fallbackFare,
+          multiplier: 1.0,
+          surgeNames: [],
+          isEstimated: true,
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pickupCoord, destCoord, carType, routeInfo?.distanceKm]);
+
+  const currentPrice =
+    quote?.fare ?? (routeInfo?.distanceKm ? calculateFare(routeInfo.distanceKm, carType) : null);
+  const isEstimatedPrice = quote ? quote.isEstimated : true;
 
   const openPlaceSearch = () =>
     navigation.navigate(NavigationName.AddressSearch, {
@@ -199,6 +241,8 @@ export default function AirportRideScreen() {
   };
 
   const handleBooking = async () => {
+    if (isLoading) return;
+
     if (!place.address.trim()) {
       Alert.alert('Thông báo', isDeparture ? 'Vui lòng nhập điểm đón.' : 'Vui lòng nhập điểm đến.');
       return;
@@ -208,20 +252,20 @@ export default function AirportRideScreen() {
       return;
     }
 
+    const localEstimatedPrice = currentPrice;
+
     setIsLoading(true);
-    const { data: createdBooking, error } = await createBooking({
+    const { data, error } = await createBooking({
       service_type: 'airport',
+      car_type: carType,
       pickup_address: pickupText.trim(),
       dropoff_address: dropoffText.trim(),
       pickup_lat: pickupCoord?.lat ?? null,
       pickup_lng: pickupCoord?.lng ?? null,
       dropoff_lat: destCoord?.lat ?? null,
       dropoff_lng: destCoord?.lng ?? null,
-      distance_km: routeInfo?.distanceKm ?? null,
       scheduled_at: date.toISOString(),
-      car_type: carType,
-      preferred_driver_id: preferredDriver?.driver_id ?? null,
-      payment_method: 'Tiền mặt',
+      payment_method: paymentMethod,
       details: {
         airport_code: selectedAirport.code,
         airport_name: selectedAirport.name,
@@ -235,20 +279,56 @@ export default function AirportRideScreen() {
     setIsLoading(false);
 
     if (error) {
-      Alert.alert('Đặt xe sân bay thất bại', error.message);
+      const isServer400 =
+        error.status === 400 ||
+        error.code === 'INSUFFICIENT_WALLET_BALANCE' ||
+        error.message?.includes('Số dư ví') ||
+        error.message?.includes('không đủ để đặt chuyến');
+
+      let title = 'Đặt xe sân bay thất bại';
+      let message = 'Không đặt được chuyến, vui lòng thử lại';
+
+      if (isServer400 && error.message) {
+        if (
+          error.code === 'INSUFFICIENT_WALLET_BALANCE' ||
+          error.message.includes('Số dư ví')
+        ) {
+          title = 'Số dư ví không đủ';
+        }
+        message = formatErrorMessage(error.message);
+      }
+
+      Alert.alert(title, message);
       return;
     }
 
-    Alert.alert('Thành công', 'Đã gửi yêu cầu đặt xe sân bay.', [
-      { text: 'Để sau', style: 'cancel', onPress: () => navigation.goBack() },
-      {
-        text: 'Theo dõi chuyến',
-        onPress: () =>
-          createdBooking?.id
-            ? navigation.replace(NavigationName.TripTracking, { bookingId: createdBooking.id })
-            : navigation.goBack(),
-      },
-    ]);
+    const serverPrice = data?.estimated_price != null ? Number(data.estimated_price) : localEstimatedPrice;
+    const formatVND = (n) => Number(n).toLocaleString('vi-VN') + 'đ';
+
+    const handleSuccessNav = () => {
+      if (data?.id) {
+        navigation.replace(NavigationName.TripTracking, { bookingId: data.id });
+      } else {
+        navigation.goBack();
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      handleSuccessNav();
+      return;
+    }
+
+    if (localEstimatedPrice && serverPrice !== localEstimatedPrice) {
+      Alert.alert(
+        'Giá cước đã cập nhật',
+        `Giá cước chính thức của chuyến sân bay là ${formatVND(serverPrice)} (giá ước tính trước đó: ${formatVND(localEstimatedPrice)}). Bạn đã gửi yêu cầu thành công.`,
+        [{ text: 'Đồng ý', onPress: handleSuccessNav }]
+      );
+    } else {
+      Alert.alert('Thành công', `Đã gửi yêu cầu đặt xe sân bay thành công. Giá cước: ${formatVND(serverPrice)}.`, [
+        { text: 'OK', onPress: handleSuccessNav },
+      ]);
+    }
   };
 
   return (
@@ -287,8 +367,6 @@ export default function AirportRideScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <PreferredDriverBanner driver={preferredDriver} onClear={() => setPreferredDriver(null)} />
-
         {/* Sân bay đã chọn & Nút Thay đổi */}
         <View style={styles.airportCard}>
           <View style={styles.airportLeft}>
@@ -535,6 +613,53 @@ export default function AirportRideScreen() {
               thumbColor="#FFFFFF"
             />
           </View>
+        </View>
+
+        {/* Hiển thị cước phí dự kiến */}
+        {currentPrice != null && (
+          <View
+            style={{
+              marginHorizontal: 20,
+              marginBottom: 16,
+              padding: 14,
+              backgroundColor: '#F8FAFC',
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              flexDirection: 'row',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <View>
+              <Text style={{ fontSize: 13, color: '#64748B' }}>
+                Cước phí dự kiến ({carType === '7seats' ? '7 chỗ' : '4 chỗ'})
+              </Text>
+              {isEstimatedPrice ? (
+                <Text style={{ fontSize: 11, color: '#F59E0B', fontWeight: '600', marginTop: 2 }}>
+                  Giá ước tính
+                </Text>
+              ) : (
+                quote?.multiplier > 1 && (
+                  <Text style={{ fontSize: 11, color: '#DC2626', fontWeight: '500', marginTop: 2 }}>
+                    Đã gồm phụ phí cao điểm (x{quote.multiplier})
+                  </Text>
+                )
+              )}
+            </View>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: '#0047FF' }}>
+              {formatPrice(currentPrice)}
+            </Text>
+          </View>
+        )}
+
+        {/* Phương thức thanh toán */}
+        <View style={{ marginHorizontal: 20 }}>
+          <PaymentMethodPicker
+            value={paymentMethod}
+            onChange={setPaymentMethod}
+            amount={currentPrice}
+          />
         </View>
       </ScrollView>
 

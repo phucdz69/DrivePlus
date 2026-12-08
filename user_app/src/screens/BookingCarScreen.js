@@ -1,29 +1,37 @@
-import React, { useState, useEffect, useRef } from 'react';import {
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
   View,
   Text,
   TouchableOpacity,
   ScrollView,
   TextInput,
   Image,
-  SafeAreaView,
   Modal,
   Platform,
   StyleSheet,
   Alert,
 } from 'react-native';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { styles } from './BookingCarScreen.styles';
 import NavigationName from '../constants/NavigationName';
-import { createBooking } from '../services/bookingService';
-import { getDirections } from '../services/goongService';
-import { calculateFare, formatPrice } from '../utils/pricing';
-import { getCurrentPlace } from '../services/locationService';
+import { createBooking, getQuote, formatErrorMessage, buildRoutePayload } from '../services/bookingService';
+import { getCurrentPlace, getDistanceKm, watchUserLocation } from '../services/locationService';
 import GoongMap from '../components/GoongMap';
-import PreferredDriverBanner from '../components/PreferredDriverBanner';
+import PaymentMethodPicker from '../components/PaymentMethodPicker';
+import { MAX_PICKUPS, MAX_DESTINATIONS } from '../constants/booking';
 
 const CAR_TYPES = [
+  {
+    id: 'motorbike',
+    name: 'Xe máy',
+    time: '3 phút',
+    category: 'Tiết kiệm • 1 khách',
+    price: '12.000đ',
+    image: 'https://images.unsplash.com/photo-1558981806-ec527fa84c39?w=150&auto=format&fit=crop&q=60',
+  },
   {
     id: '4seats',
     name: 'Xe 4 chỗ',
@@ -40,45 +48,42 @@ const CAR_TYPES = [
     price: '62.000đ',
     image: 'https://images.unsplash.com/photo-1503376780353-7e6692767b70?w=150&auto=format&fit=crop&q=60',
   },
-  {
-    id: '16seats',
-    name: 'Xe 16 chỗ',
-    time: '15 phút',
-    category: 'Nhóm đông',
-    price: '120.000đ',
-    image: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=150&auto=format&fit=crop&q=60',
-  },
-  {
-    id: 'luxury',
-    name: 'Xe Cao cấp',
-    time: '10 phút',
-    category: 'Luxury',
-    price: '85.000đ',
-    image: 'https://images.unsplash.com/photo-1552519507-da3b142c6e3d?w=150&auto=format&fit=crop&q=60',
-  },
 ];
+
+const formatVND = (n) =>
+  n == null ? '' : `${Number(n).toLocaleString('vi-VN')}đ`;
 
 export default function BookingCarScreen() {
   const navigation = useNavigation();
   const route = useRoute(); // chỉ dùng để nhận dữ liệu từ màn tìm địa chỉ
 
-  // Đặt riêng cho một tài xế yêu thích (từ màn Tài xế quen); null = điều phối thường
-  const [preferredDriver, setPreferredDriver] = useState(route.params?.preferredDriver ?? null);
-  const routeDriver = route.params?.preferredDriver;
-  useEffect(() => {
-    if (routeDriver) setPreferredDriver(routeDriver);
-  }, [routeDriver]);
+  // Danh sách các điểm đón kiểu Xanh SM: mảng { address: string, lat: number, lng: number }
+  // Điểm đầu tiên là điểm đón chính (pickup), các điểm sau là stops (type: 'pickup')
+  const [pickups, setPickups] = useState([
+    { address: 'Vị trí của bạn', lat: null, lng: null },
+  ]);
 
-  const [pickup, setPickup] = useState('Vị trí của bạn');
-  const [destination, setDestination] = useState('');
+  // Danh sách các điểm đến kiểu Xanh SM: mảng { address: string, lat: number, lng: number }
+  // Điểm cuối cùng là điểm đến chính (dropoff), các điểm trước là stops (type: 'dropoff')
+  const [destinations, setDestinations] = useState([
+    { address: '', lat: null, lng: null },
+  ]);
+
   const [selectedCar, setSelectedCar] = useState('4seats');
   const [note, setNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('Tiền mặt');
+  const [paymentMethod, setPaymentMethod] = useState('cash');
   const [isLoading, setIsLoading] = useState(false);
-  const [pickupCoord, setPickupCoord] = useState(null);
-  const [destCoord, setDestCoord] = useState(null);
-  const [routeInfo, setRouteInfo] = useState(null); // { distanceKm, durationMin }
+
+  // Thông tin báo giá từ server
+  const [quoteSummary, setQuoteSummary] = useState(null); // { distanceKm, durationMin, stopsCount, stopFeeTotal }
+  const [quotesByCar, setQuotesByCar] = useState({}); // { [carId]: { fare, multiplier, surgeNames, routePolylines } }
+  const [isQuoting, setIsQuoting] = useState(false);
+  const [currentPolylines, setCurrentPolylines] = useState([]);
+  const [liveUserCoord, setLiveUserCoord] = useState(null);
+
   const pickupTouched = useRef(false); // true khi người dùng tự chọn điểm đón
+  const quoteRequestId = useRef(0); // Chống nhảy giá race-condition khi gọi quote dồn dập
+  const quoteTimer = useRef(null);
 
   // Date & Time states
   const [date, setDate] = useState(new Date());
@@ -86,59 +91,272 @@ export default function BookingCarScreen() {
   const [pickerMode, setPickerMode] = useState('date');
   const [showPickerModal, setShowPickerModal] = useState(false);
 
-  // Khi đã chọn đủ 2 điểm thì tính quãng đường
-  useEffect(() => {
-    if (!pickupCoord || !destCoord) {
-      setRouteInfo(null);
-      return;
-    }
-    let cancelled = false;
-    getDirections(pickupCoord, destCoord).then(({ data }) => {
-      if (!cancelled) setRouteInfo(data);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [pickupCoord, destCoord]);
-
-    // Lấy vị trí hiện tại làm điểm đón mặc định
+  // Lấy vị trí hiện tại làm điểm đón mặc định
   useEffect(() => {
     let cancelled = false;
     (async () => {
       // Có toạ độ là hiện ghim ngay, chưa cần chờ địa chỉ chữ
       const { data } = await getCurrentPlace((coords) => {
         if (cancelled || pickupTouched.current) return;
-        setPickupCoord(coords);
+        setPickups((prev) => {
+          const next = [...prev];
+          next[0] = { ...next[0], lat: coords.lat, lng: coords.lng };
+          return next;
+        });
       });
       if (cancelled || !data || pickupTouched.current) return;
-      setPickup(data.address);
-      setPickupCoord({ lat: data.lat, lng: data.lng });
+      setPickups((prev) => {
+        const next = [...prev];
+        next[0] = { address: data.address, lat: data.lat, lng: data.lng };
+        return next;
+      });
     })();
-    
+
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // Cập nhật vị trí GPS liên tục trên bản đồ (chấm xanh di chuyển theo user)
+  useEffect(() => {
+    return watchUserLocation((coords) => {
+      if (coords?.lat == null || coords?.lng == null) return;
+      setLiveUserCoord({ lat: coords.lat, lng: coords.lng, heading: coords.heading ?? null });
+      if (!pickupTouched.current) {
+        setPickups((prev) => {
+          const cur = prev[0];
+          if (cur?.lat != null && cur?.lng != null) {
+            const movedKm = getDistanceKm(
+              { latitude: cur.lat, longitude: cur.lng },
+              { latitude: coords.lat, longitude: coords.lng }
+            );
+            if (movedKm < 0.03) return prev;
+          }
+          const next = [...prev];
+          next[0] = { ...next[0], lat: coords.lat, lng: coords.lng };
+          return next;
+        });
+      }
+    });
+  }, []);
+
   // Nhận địa chỉ được chọn từ màn tìm địa chỉ
+  // pickedPlace: { field, address, lat, lng }
+  // field có thể là 'pickup', 'pick_0', 'pick_1' hoặc 'dest_0', 'dest_1'...
   const picked = route.params?.pickedPlace;
   useEffect(() => {
     if (!picked) return;
-    if (picked.field === 'pickup') {
+    if (picked.field === 'pickup' || picked.field === 'pick_0') {
       pickupTouched.current = true;
-      setPickup(picked.address);
-      setPickupCoord({ lat: picked.lat, lng: picked.lng });
-    } else {
-      setDestination(picked.address);
-      setDestCoord({ lat: picked.lat, lng: picked.lng });
+      setPickups((prev) => {
+        const next = [...prev];
+        next[0] = { address: picked.address, lat: picked.lat, lng: picked.lng };
+        return next;
+      });
+    } else if (picked.field === 'pick_1') {
+      setPickups((prev) => {
+        const next = [...prev];
+        if (next.length > 1) {
+          next[1] = { address: picked.address, lat: picked.lat, lng: picked.lng };
+        } else {
+          next.push({ address: picked.address, lat: picked.lat, lng: picked.lng });
+        }
+        return next;
+      });
+    } else if (typeof picked.field === 'string' && picked.field.startsWith('dest_')) {
+      const idx = parseInt(picked.field.replace('dest_', ''), 10);
+      if (!isNaN(idx)) {
+        setDestinations((prev) => {
+          const next = [...prev];
+          if (idx < next.length) {
+            next[idx] = { address: picked.address, lat: picked.lat, lng: picked.lng };
+          } else {
+            next.push({ address: picked.address, lat: picked.lat, lng: picked.lng });
+          }
+          return next;
+        });
+      }
+    } else if (picked.field === 'destination') {
+      // Khớp trường hợp mặc định
+      setDestinations((prev) => {
+        const next = [...prev];
+        next[0] = { address: picked.address, lat: picked.lat, lng: picked.lng };
+        return next;
+      });
     }
   }, [picked]);
 
+  // Xử lý mở màn hình tìm kiếm địa chỉ
   const openSearch = (field) =>
     navigation.navigate(NavigationName.AddressSearch, {
       field,
       returnTo: NavigationName.BookingCar,
     });
+
+  // Xử lý thêm, sửa, xóa, đổi chỗ điểm đón
+  const handleAddPickup = () => {
+    if (pickups.length >= MAX_PICKUPS) {
+      Alert.alert('Thông báo', `Tối đa ${MAX_PICKUPS} điểm đón.`);
+      return;
+    }
+    openSearch('pick_1');
+  };
+
+  const handleRemovePickup = (idx) => {
+    if (pickups.length <= 1) return; // Không cho xóa điểm đón chính khi chỉ còn một hàng
+    setPickups((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSwapPickup = () => {
+    if (pickups.length < 2) return;
+    pickupTouched.current = true;
+    setPickups((prev) => [prev[1], prev[0]]);
+  };
+
+  // Xử lý thêm, sửa, xóa, đổi chỗ điểm đến
+  const handleAddDestination = () => {
+    if (destinations.length >= MAX_DESTINATIONS) {
+      Alert.alert('Thông báo', `Tối đa ${MAX_DESTINATIONS} điểm đến.`);
+      return;
+    }
+    const newIndex = destinations.length;
+    openSearch(`dest_${newIndex}`);
+  };
+
+  const handleRemoveDestination = (idx) => {
+    if (destinations.length <= 1) return;
+    setDestinations((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSwapDestination = (idx) => {
+    if (destinations.length <= 1) return;
+    setDestinations((prev) => {
+      const next = [...prev];
+      const targetIdx = idx === 0 ? 1 : idx - 1;
+      const tmp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = tmp;
+      return next;
+    });
+  };
+
+  // Kiểm tra danh sách điểm đón và điểm đến đã đầy đủ toạ độ chưa
+  const hasValidPickups = pickups.length > 0 && pickups.every((p) => p.lat != null && p.lng != null);
+  const hasValidDestinations = destinations.length > 0 && destinations.every((d) => d.lat != null && d.lng != null);
+
+  // Gọi quote có debounce khi danh sách điểm đón hoặc điểm đến thay đổi
+  useEffect(() => {
+    if (!hasValidPickups || !hasValidDestinations) {
+      setQuotesByCar({});
+      setQuoteSummary(null);
+      setCurrentPolylines([]);
+      setIsQuoting(false);
+      return;
+    }
+
+    if (quoteTimer.current) {
+      clearTimeout(quoteTimer.current);
+    }
+
+    setIsQuoting(true);
+
+    quoteTimer.current = setTimeout(async () => {
+      const myReqId = ++quoteRequestId.current;
+      const { pickup: qPickup, stops: qStops, dropoff: qDropoff } = buildRoutePayload(pickups, destinations);
+
+      try {
+        const quoteResults = await Promise.all(
+          CAR_TYPES.map((car) =>
+            getQuote({
+              pickup: { lat: qPickup.lat, lng: qPickup.lng },
+              dropoff: { lat: qDropoff.lat, lng: qDropoff.lng },
+              stops: qStops,
+              carType: car.id,
+            })
+          )
+        );
+
+        if (myReqId !== quoteRequestId.current) return;
+
+        const newQuotes = {};
+        let summary = null;
+
+        CAR_TYPES.forEach((car, index) => {
+          const res = quoteResults[index];
+          if (res?.data && res.data.fare != null) {
+            newQuotes[car.id] = {
+              fare: res.data.fare,
+              multiplier: res.data.multiplier,
+              surgeNames: res.data.surgeNames,
+              routePolylines: res.data.routePolylines,
+            };
+            if (!summary) {
+              summary = {
+                distanceKm: res.data.distanceKm,
+                durationMin: res.data.durationMin,
+                stopsCount: res.data.stopsCount,
+                stopFeeTotal: res.data.stopFeeTotal,
+                routePolylines: res.data.routePolylines,
+              };
+            }
+          }
+        });
+
+        setQuotesByCar(newQuotes);
+        setQuoteSummary(summary);
+
+        const activePolys = newQuotes[selectedCar]?.routePolylines ?? summary?.routePolylines;
+        if (activePolys) {
+          setCurrentPolylines(activePolys);
+        }
+      } catch (err) {
+        if (myReqId === quoteRequestId.current) {
+          setQuotesByCar({});
+          setQuoteSummary(null);
+        }
+      } finally {
+        if (myReqId === quoteRequestId.current) {
+          setIsQuoting(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      if (quoteTimer.current) clearTimeout(quoteTimer.current);
+    };
+  }, [
+    JSON.stringify(pickups),
+    JSON.stringify(destinations),
+    hasValidPickups,
+    hasValidDestinations,
+  ]);
+
+  // Cập nhật đường đi khi người dùng chuyển loại xe
+  useEffect(() => {
+    const carPolys = quotesByCar[selectedCar]?.routePolylines;
+    if (carPolys && carPolys.length > 0) {
+      setCurrentPolylines(carPolys);
+    }
+  }, [selectedCar, quotesByCar]);
+
+  // Trả về thông tin giá hiển thị cho từng loại xe
+  const getCarPriceInfo = (carId) => {
+    const quoteInfo = quotesByCar[carId];
+    if (quoteInfo) {
+      return {
+        price: quoteInfo.fare,
+        multiplier: quoteInfo.multiplier,
+        surgeNames: quoteInfo.surgeNames,
+        isLoaded: true,
+      };
+    }
+    return {
+      price: null,
+      multiplier: 1.0,
+      surgeNames: [],
+      isLoaded: false,
+    };
+  };
 
   // Format hiển thị
   const formatDateDisplay = (d) => {
@@ -178,57 +396,116 @@ export default function BookingCarScreen() {
   };
 
   const handleBooking = async () => {
-    if (!pickup.trim()) {
-      Alert.alert('Thông báo', 'Vui lòng nhập điểm đón.');
+    if (isLoading) return;
+
+    if (pickups.length === 0 || pickups.some((p) => !p.address.trim() || p.lat == null || p.lng == null)) {
+      Alert.alert('Thông báo', 'Vui lòng nhập đầy đủ thông tin các điểm đón.');
       return;
     }
-    if (!destination.trim()) {
-      Alert.alert('Thông báo', 'Vui lòng nhập điểm đến.');
+
+    if (destinations.length === 0 || destinations.some((d) => !d.address.trim() || d.lat == null || d.lng == null)) {
+      Alert.alert('Thông báo', 'Vui lòng nhập đầy đủ địa chỉ cho các điểm đến.');
       return;
     }
+
     if (date.getTime() < Date.now() - 5 * 60 * 1000) {
       Alert.alert('Thông báo', 'Thời gian đón không được ở quá khứ.');
       return;
     }
 
-    const car = CAR_TYPES.find((c) => c.id === selectedCar);
+    const selectedPriceInfo = getCarPriceInfo(selectedCar);
+    const localEstimatedPrice = selectedPriceInfo.price;
+
+    const { pickup: finalPickup, stops: finalStops, dropoff: finalDropoff } = buildRoutePayload(pickups, destinations);
 
     setIsLoading(true);
-    const { data: createdBooking, error } = await createBooking({
+    const { data, error } = await createBooking({
       service_type: 'car',
-      pickup_address: pickup.trim(),
-      dropoff_address: destination.trim(),
-      pickup_lat: pickupCoord?.lat ?? null,
-      pickup_lng: pickupCoord?.lng ?? null,
-      dropoff_lat: destCoord?.lat ?? null,
-      dropoff_lng: destCoord?.lng ?? null,
-      scheduled_at: date.toISOString(),
       car_type: selectedCar,
-      note: note.trim() || null,
+      pickup_address: finalPickup.address.trim(),
+      dropoff_address: finalDropoff.address.trim(),
+      pickup_lat: finalPickup.lat,
+      pickup_lng: finalPickup.lng,
+      dropoff_lat: finalDropoff.lat,
+      dropoff_lng: finalDropoff.lng,
+      stops: finalStops,
+      scheduled_at: date.toISOString(),
       payment_method: paymentMethod,
-      estimated_price: routeInfo
-        ? calculateFare(routeInfo.distanceKm, selectedCar)
-        : Number(car.price.replace(/\D/g, '')),
-      distance_km: routeInfo?.distanceKm ?? null,
-      preferred_driver_id: preferredDriver?.driver_id ?? null,
+      note: note.trim() || null,
     });
     setIsLoading(false);
 
     if (error) {
-      Alert.alert('Đặt xe thất bại', error.message);
+      // Xử lý các mã lỗi đặc thù theo quy ước PROMPT 8
+      if (error.code === 'INVALID_STOP') {
+        Alert.alert('Điểm dừng không hợp lệ', error.message || 'Điểm dừng quá gần điểm liền kề, vui lòng chọn điểm khác');
+        return;
+      }
+      if (error.code === 'STOPS_TOO_MANY') {
+        Alert.alert('Quá số lượng điểm dừng', error.message || `Tối đa ${MAX_PICKUPS} điểm đón và ${MAX_DESTINATIONS} điểm đến`);
+        return;
+      }
+      if (
+        error.message?.includes('Không tìm thấy tuyến đường hợp lệ giữa các điểm') ||
+        error.message?.includes('Không tìm thấy tuyến đường hợp lệ')
+      ) {
+        Alert.alert(
+          'Không tìm thấy tuyến đường',
+          'Không tìm được đường đi giữa các điểm, vui lòng đổi địa chỉ'
+        );
+        return;
+      }
+
+      const isServer400 =
+        error.status === 400 ||
+        error.code === 'INSUFFICIENT_WALLET_BALANCE' ||
+        error.message?.includes('Số dư ví') ||
+        error.message?.includes('không đủ để đặt chuyến');
+
+      let title = 'Đặt xe thất bại';
+      let message = 'Không đặt được chuyến, vui lòng thử lại';
+
+      if (isServer400 && error.message) {
+        if (
+          error.code === 'INSUFFICIENT_WALLET_BALANCE' ||
+          error.message.includes('Số dư ví')
+        ) {
+          title = 'Số dư ví không đủ';
+        }
+        message = formatErrorMessage(error.message);
+      }
+
+      Alert.alert(title, message);
       return;
     }
 
-    Alert.alert('Thành công', 'Đã gửi yêu cầu đặt xe.', [
-      { text: 'Để sau', style: 'cancel', onPress: () => navigation.goBack() },
-      {
-        text: 'Theo dõi chuyến',
-        onPress: () =>
-          createdBooking?.id
-            ? navigation.replace(NavigationName.TripTracking, { bookingId: createdBooking.id })
-            : navigation.goBack(),
-      },
-    ]);
+    const serverPrice = data?.estimated_price != null ? Number(data.estimated_price) : localEstimatedPrice;
+
+    const handleSuccessNav = () => {
+      if (data?.id) {
+        navigation.replace(NavigationName.TripTracking, { bookingId: data.id });
+      } else {
+        navigation.goBack();
+      }
+    };
+
+    // Trên nền tảng Web, Alert.alert không kích hoạt callback onPress, nên chuyển màn hình ngay lập tức
+    if (Platform.OS === 'web') {
+      handleSuccessNav();
+      return;
+    }
+
+    if (localEstimatedPrice && serverPrice !== localEstimatedPrice) {
+      Alert.alert(
+        'Giá cước đã cập nhật',
+        `Giá cước chính thức của chuyến đi là ${formatVND(serverPrice)} (giá ước tính trước đó: ${formatVND(localEstimatedPrice)}). Bạn đã gửi yêu cầu đặt xe thành công.`,
+        [{ text: 'Đồng ý', onPress: handleSuccessNav }]
+      );
+    } else {
+      Alert.alert('Thành công', `Đã gửi yêu cầu đặt xe thành công. Giá cước: ${formatVND(serverPrice)}.`, [
+        { text: 'OK', onPress: handleSuccessNav },
+      ]);
+    }
   };
 
   return (
@@ -245,18 +522,21 @@ export default function BookingCarScreen() {
         <View style={styles.headerRightPlaceholder} />
       </View>
 
-            {/* Bản đồ Goong (cố định, không cuộn) */}
+      {/* Bản đồ Goong (cố định, không cuộn) */}
       <View style={styles.mapContainer}>
         <GoongMap
-          pickup={pickupCoord}
-          destination={destCoord}
-          routeLine={routeInfo?.polyline}
+          pickups={pickups.filter((p) => p.lat != null && p.lng != null)}
+          destinations={destinations.filter((d) => d.lat != null && d.lng != null)}
+          userLocation={liveUserCoord}
+          followUser={!pickupTouched.current}
+          routeLine={currentPolylines}
           style={styles.map}
         />
-        {routeInfo && (
+        {quoteSummary && (
           <View style={styles.routeChip}>
             <Text style={styles.routeChipText}>
-              {routeInfo.durationMin} phút • {String(routeInfo.distanceKm).replace('.', ',')} km
+              {quoteSummary.durationMin != null ? `${quoteSummary.durationMin} phút • ` : ''}
+              {String(quoteSummary.distanceKm).replace('.', ',')} km
             </Text>
           </View>
         )}
@@ -268,36 +548,134 @@ export default function BookingCarScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-
-        <PreferredDriverBanner driver={preferredDriver} onClear={() => setPreferredDriver(null)} />
-
-        {/* Location Box */}
+        {/* Location Box kiểu Xanh SM */}
         <View style={styles.locationCard}>
           <View style={styles.indicatorCol}>
-            <View style={styles.blueDot} />
+            <View style={styles.greenDot} />
             <View style={styles.dashedLine} />
             <View style={styles.orangeDot} />
           </View>
           <View style={styles.inputCol}>
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Điểm đón</Text>
-              <TouchableOpacity onPress={() => openSearch('pickup')} activeOpacity={0.7}>
-                <Text style={styles.textInput} numberOfLines={1}>
-                  {pickup || 'Nhập điểm đón'}
-                </Text>
-              </TouchableOpacity>
+            {/* Danh sách điểm đón */}
+            <View style={styles.pickListContainer}>
+              {pickups.map((pick, idx) => {
+                const label = idx === 0 ? 'A' : 'B';
+                const isOnlyOne = pickups.length === 1;
+                return (
+                  <View key={`pick_row_${idx}`} style={styles.pickupRow}>
+                    {/* (a) Huy hiệu chữ A, B màu xanh lá */}
+                    <View style={styles.pickupBadge}>
+                      <Text style={styles.pickupBadgeText}>{label}</Text>
+                    </View>
+
+                    {/* (b) Địa chỉ rút gọn một dòng */}
+                    <TouchableOpacity
+                      style={styles.destTextBtn}
+                      onPress={() => openSearch(idx === 0 ? 'pick_0' : 'pick_1')}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[styles.destAddressText, !pick.address && { color: '#94A3B8' }]}
+                        numberOfLines={1}
+                      >
+                        {pick.address || (idx === 0 ? 'Nhập điểm đón chính' : 'Nhập điểm đón thêm')}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {/* (c) Biểu tượng hoán đổi A và B */}
+                    {pickups.length > 1 && (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={handleSwapPickup}
+                        activeOpacity={0.6}
+                      >
+                        <Ionicons name="swap-vertical" size={18} color="#16A34A" />
+                      </TouchableOpacity>
+                    )}
+
+                    {/* (d) Nút bên phải: cộng khi chỉ có 1 dòng, trừ ở dòng 2 */}
+                    {isOnlyOne ? (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={handleAddPickup}
+                        activeOpacity={0.6}
+                      >
+                        <Ionicons name="add-circle" size={22} color="#16A34A" />
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={() => handleRemovePickup(idx)}
+                        disabled={idx === 0}
+                        activeOpacity={0.6}
+                      >
+                        {idx > 0 && <Ionicons name="remove-circle-outline" size={22} color="#EF4444" />}
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
             </View>
+
             <View style={styles.divider} />
-            <View style={styles.inputGroup}>
-              <Text style={styles.inputLabel}>Điểm đến</Text>
-              <TouchableOpacity onPress={() => openSearch('destination')} activeOpacity={0.7}>
-                <Text
-                  style={[styles.textInput, !destination && { color: '#94A3B8' }]}
-                  numberOfLines={1}
-                >
-                  {destination || 'Nhập điểm đến'}
-                </Text>
-              </TouchableOpacity>
+
+            {/* Danh sách điểm đến */}
+            <View style={styles.destListContainer}>
+              {destinations.map((dest, idx) => {
+                const isOnlyOne = destinations.length === 1;
+                return (
+                  <View key={`dest_row_${idx}`} style={styles.destRow}>
+                    {/* (a) Huy hiệu số thứ tự 1, 2 */}
+                    <View style={styles.destBadge}>
+                      <Text style={styles.destBadgeText}>{idx + 1}</Text>
+                    </View>
+
+                    {/* (b) Địa chỉ rút gọn một dòng */}
+                    <TouchableOpacity
+                      style={styles.destTextBtn}
+                      onPress={() => openSearch(`dest_${idx}`)}
+                      activeOpacity={0.7}
+                    >
+                      <Text
+                        style={[styles.destAddressText, !dest.address && { color: '#94A3B8' }]}
+                        numberOfLines={1}
+                      >
+                        {dest.address || `Nhập điểm đến ${idx + 1}`}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {/* (c) Biểu tượng tay cầm ba gạch để đổi chỗ */}
+                    {destinations.length > 1 && (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={() => handleSwapDestination(idx)}
+                        activeOpacity={0.6}
+                      >
+                        <Ionicons name="swap-vertical" size={18} color="#64748B" />
+                      </TouchableOpacity>
+                    )}
+
+                    {/* (d) Nút bên phải: cộng khi chỉ có 1 dòng, trừ ở từng dòng khi có 2 dòng */}
+                    {isOnlyOne ? (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={handleAddDestination}
+                        activeOpacity={0.6}
+                      >
+                        <Ionicons name="add-circle" size={22} color="#2563EB" />
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        style={styles.destActionBtn}
+                        onPress={() => handleRemoveDestination(idx)}
+                        activeOpacity={0.6}
+                      >
+                        <Ionicons name="remove-circle-outline" size={22} color="#EF4444" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           </View>
         </View>
@@ -365,39 +743,45 @@ export default function BookingCarScreen() {
                     <Ionicons name="time-outline" size={12} color="#64748B" />
                     <Text style={styles.metaText}>{item.time}</Text>
                     <Text style={styles.metaDot}>•</Text>
-                    {item.id === 'luxury' ? (
-                      <Ionicons name="diamond-outline" size={12} color="#64748B" />
-                    ) : item.id === '16seats' ? (
-                      <Ionicons name="people-outline" size={12} color="#64748B" />
-                    ) : (
-                      <Ionicons name="person-outline" size={12} color="#64748B" />
-                    )}
+                    <Ionicons
+                      name={item.id === 'motorbike' ? 'bicycle-outline' : item.id === '7seats' ? 'people-outline' : 'person-outline'}
+                      size={12}
+                      color="#64748B"
+                    />
                     <Text style={styles.metaText}>{item.category}</Text>
                   </View>
                 </View>
 
-                <Text style={styles.carPrice}>
-                  {routeInfo
-                    ? formatPrice(calculateFare(routeInfo.distanceKm, item.id))
-                    : item.price}
-                </Text>
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.carPrice}>
+                    {(() => {
+                      if (isQuoting) return 'Đang tính giá...';
+                      const info = getCarPriceInfo(item.id);
+                      if (info.isLoaded && info.price != null) {
+                        return formatVND(info.price);
+                      }
+                      if (!hasValidDestinations) return 'Đang tính giá';
+                      return 'Đang tính giá...';
+                    })()}
+                  </Text>
+                  {!isQuoting && getCarPriceInfo(item.id).multiplier > 1 && (
+                    <Text style={{ fontSize: 10, color: '#DC2626', fontWeight: '500', marginTop: 2 }}>
+                      x{getCarPriceInfo(item.id).multiplier} cao điểm
+                    </Text>
+                  )}
+                </View>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        {/* Phương thức thanh toán & Khuyến mãi */}
-        <View style={styles.bottomRow}>
-          <TouchableOpacity style={styles.actionBtn}>
-            <MaterialCommunityIcons name="cash" size={20} color="#2563EB" />
-            <Text style={styles.actionBtnText}>{paymentMethod}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={styles.actionBtn}>
-            <Ionicons name="pricetag-outline" size={18} color="#EA580C" />
-            <Text style={styles.actionBtnText}>Khuyến mãi</Text>
-            <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
-          </TouchableOpacity>
+        {/* Phương thức thanh toán */}
+        <View style={{ marginHorizontal: 16, marginTop: 12 }}>
+          <PaymentMethodPicker
+            value={paymentMethod}
+            onChange={setPaymentMethod}
+            amount={getCarPriceInfo(selectedCar).price || 0}
+          />
         </View>
       </ScrollView>
 

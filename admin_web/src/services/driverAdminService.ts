@@ -164,6 +164,58 @@ export const setDriverStatus = async (
   }
 }
 
+export const getPendingDriversCount = async (): Promise<number> => {
+  try {
+    const client = getSupabase()
+    const { count, error } = await client
+      .from('drivers')
+      .select('id', { count: 'exact', head: true })
+      .eq('status', 'pending')
+    if (error) return 0
+    return count ?? 0
+  } catch {
+    return 0
+  }
+}
+
+export const getAutoApprove = async (): Promise<boolean> => {
+  try {
+    const client = getSupabase()
+    const { data, error } = await client
+      .from('driver_settings')
+      .select('auto_approve')
+      .eq('id', true)
+      .maybeSingle()
+    if (!error && data) return Boolean(data.auto_approve)
+
+    // Fallback đọc bản ghi set_auto_approve mới nhất từ admin_audit_log nếu bảng driver_settings chưa mở SELECT cho admin
+    const { data: logRow } = await client
+      .from('admin_audit_log')
+      .select('payload')
+      .eq('action', 'set_auto_approve')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (logRow?.payload && typeof logRow.payload.auto_approve === 'boolean') {
+      return Boolean(logRow.payload.auto_approve)
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+export const setAutoApprove = async (enabled: boolean): Promise<{ data: boolean | null; error: Error | null }> => {
+  try {
+    const client = getSupabase()
+    const { data, error } = await client.rpc('admin_set_auto_approve', { p_auto: enabled })
+    if (error) throw error
+    return { data: Boolean(data), error: null }
+  } catch (err: any) {
+    return { data: null, error: err }
+  }
+}
+
 export const subscribeToDrivers = (onChange: () => void) => {
   if (!supabase) return () => {}
   const client = supabase

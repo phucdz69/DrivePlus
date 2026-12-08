@@ -5,9 +5,9 @@ import {
   TextInput,
   FlatList,
   TouchableOpacity,
-  SafeAreaView,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
@@ -76,15 +76,15 @@ export default function AddressSearchScreen() {
         </TouchableOpacity>
         <View style={styles.searchBox}>
           <Ionicons
-            name={field === 'pickup' ? 'radio-button-on' : 'location'}
+            name={(field === 'pickup' || field.startsWith('pick')) ? 'radio-button-on' : 'location'}
             size={18}
-            color={field === 'pickup' ? '#2563EB' : '#EA580C'}
+            color={(field === 'pickup' || field.startsWith('pick')) ? '#16A34A' : '#EA580C'}
           />
           <TextInput
             style={styles.searchInput}
             value={text}
             onChangeText={handleChange}
-            placeholder={field === 'pickup' ? 'Nhập điểm đón' : 'Nhập điểm đến'}
+            placeholder={(field === 'pickup' || field.startsWith('pick')) ? 'Nhập điểm đón' : 'Nhập điểm đến'}
             placeholderTextColor="#94A3B8"
             autoFocus
           />

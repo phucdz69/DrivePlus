@@ -19,7 +19,7 @@
 
 ## 2. TECH STACK
 
-- React Native 0.88.0, **Expo SDK 58**, React 19.3.0, Node 22.19.0
+- React Native 0.86.3, **Expo SDK 57**, React 19.2.3, Node 22.19.0
 - JavaScript và TypeScript tồn tại song song (`.js` chạy tốt thì giữ nguyên, không đổi sang `.tsx` vô cớ)
 - **Điều hướng: React Navigation 7** (`@react-navigation/native`, `native-stack`). **KHÔNG dùng Expo Router.**
 - **Backend: Supabase** (Auth, Postgres, RLS, sau này Realtime và Edge Functions). Region Seoul, gói Free.
@@ -27,7 +27,7 @@
 - Tab dưới: `@react-navigation/bottom-tabs`. Vị trí: `expo-location`. Lưu session: `@react-native-async-storage/async-storage`. Gọi Supabase: `@supabase/supabase-js` + `react-native-url-polyfill`
 - UI: `StyleSheet` thuần + `@expo/vector-icons`. Tamagui và lucide có cài nhưng **không dùng**.
 - Cũng đã cài nhưng chưa dùng: `i18next`, `react-i18next` (toàn bộ text hiện hard-code tiếng Việt).
-- Mục tiêu kiểm thử là **iPhone thật bằng Expo Go SDK 58**; tại ngày 28/10/2026, bản Expo Go này chưa có trên App Store/Google Play nên chưa thể xác nhận trên iPhone.
+- Chạy thử trên **iPhone thật bằng Expo Go SDK 57**.
 
 ## 3. KIẾN TRÚC
 
@@ -70,7 +70,7 @@ src/
            MaintenanceTimeScreen, MaintenanceConfirmScreen   (mỗi file có .styles.js)
   data/ maintenanceData.js (cơ sở minh họa), airports.js, walletData.js (dữ liệu mẫu cho Wallet)
   utils/ pricing.js, helpers.js, menuData.js, helperPassword.ts
-supabase/migrations/ 001_profiles.sql đến 012_driver_cancellation.sql (001 đến 008 đã chạy; 009 đến 012 viết cho Driver App, xem mục 7, chưa chạy). Ngoài ra còn 013 đến 022 (driver, ví, giá, phí hủy) và `023_admin.sql` (quyền admin cho `admin_web/`: `is_admin()`, policy SELECT cho admin, `admin_audit_log`; chưa chạy, xem `ADMIN_MASTER_PLAN.md`)
+supabase/migrations/ 001_profiles.sql đến 007_drivers.sql (007 đã chạy trên Supabase)
 ```
 
 `src/app/` là code cũ của Expo Router, **không thuộc luồng chạy thật**; có thể vẫn còn trong repo (chưa xác nhận đã xóa). Đừng sửa logic vào đó, đừng import từ đó. Nếu muốn dọn thì tách thành commit riêng và kiểm tra không ai import trước.
@@ -149,7 +149,7 @@ EXPO_PUBLIC_GOONG_MAPTILES_KEY=...
 ### Chưa làm / dang dở
 - User App: backend thật cho **Wallet**, quản lý xe của người dùng, thông báo, **Đăng kiểm hộ** (bảng đã chừa `service_type = 'inspection'`), khuyến mãi/thanh toán thật, giao diện sáng/tối, đặt hộ, đổi avatar ảnh thật, màn chờ khi `isLoading` của AuthContext (hiện chưa dùng). Menu trượt (avatar ở Header) còn các mục Cài đặt và Giao diện sáng/tối chỉ báo "đang phát triển".
 - **Quên mật khẩu** và **OTP email**: **tạm hoãn**. Lý do: Supabase gói hiện tại khóa sửa email template cho tới khi cấu hình **SMTP riêng** (Resend/Brevo/Gmail...). Khi có SMTP: template gửi mã `{{ .Token }}` thay vì link; luồng dự kiến `resetPasswordForEmail` → `verifyOtp({type:'recovery'})` → `updateUser({password})`. Làm một lần cho cả quên mật khẩu, OTP đăng ký, OTP đăng nhập (dùng lại ý tưởng màn OTP trong `src/app/account/...`).
-- **Backend chuyến đi cho Driver** (đã viết, **chưa chạy trên Supabase**, chạy theo thứ tự trong SQL Editor): `009_driver_registration.sql` (đăng ký tài xế bằng RPC `register_driver`: CCCD + loại xe `motorbike`/`car_4`/`car_7`, tài xế mặc định được tự duyệt khi dev/demo nhờ `013_auto_approve_drivers.sql`; tắt bằng `select public.set_driver_auto_approve(false)` rồi duyệt tay bằng `select public.approve_driver('email')`), `010_booking_offers.sql` (điều phối: khách đặt chuyến thì trigger tạo `booking_offers` cho tài xế phù hợp nhất trong 5 km, hết hạn 15 giây, `accept_offer`/`decline_offer`, thêm trạng thái `arrived`, bật Realtime cho `bookings` và `booking_offers`), `011_ride_lifecycle.sql` (`advance_booking`, bàn giao ảnh `booking_handovers` + bucket `booking-proofs`, `get_booking_contact`, `get_my_booking_driver`, Broadcast vị trí), `012_driver_cancellation.sql`. Driver App tương ứng nằm ở thư mục `driver_app/`; hướng dẫn ở `driver_app/supabase/README.md`. Phía User App đã thêm: nhãn `arrived`, Activity tự cập nhật qua Realtime, hiển thị tài xế (`getMyBookingDriver`, `subscribeToMyBookings` trong `bookingService.js`). `016_trip_tracking.sql`: `drivers.heading` + RPC `get_my_driver_location`. User App có màn `TripTrackingScreen` (mở từ nút "Theo dõi chuyến" ở Activity và sau khi đặt xe): bản đồ có mũi tên tài xế và mũi tên của khách di chuyển mượt (Broadcast `driver_tracking_<bookingId>` + hỏi RPC mỗi 5 giây làm dự phòng). Bản đồ Goong dùng chung `components/GoongMap.js` / `GoongMap.web.js` / `goongMapHtml.js` (giống hệt ở driver_app, web dùng iframe vì WebView không chạy trên web; khóa Maptiles lỗi thì tự dùng bản đồ dự phòng). `src/utils/webAlert.js` thay Alert.alert bằng hộp thoại trình duyệt trên web. `014_driver_services_maintenance.sql`: tài xế bật/tắt dịch vụ nhận (`drivers.active_services`) và nhận đơn bảo dưỡng/đăng kiểm hộ trên `maintenance_appointments` (cột `driver_id`, `driver_stage`: accepted, arrived, picked_up, at_center, returning, delivered; RPC `list_open_maintenance`, `accept_maintenance`, `advance_maintenance`, `driver_cancel_maintenance`, `submit_maintenance_handover`, `get_my_maintenance_driver`). Khách chỉ hủy được yêu cầu khi tài xế chưa lấy xe. Activity hiển thị tài xế và tiến độ cho yêu cầu bảo dưỡng. `015_favorite_drivers.sql`: mã tài xế (`drivers.driver_code`, dạng DP7K3F9A), bảng `favorite_drivers`, RPC `lookup_driver_by_code`/`add_favorite_driver`/`list_favorite_drivers`, đặt xe riêng qua `bookings.preferred_driver_id` + `preferred_state` (waiting/declined/expired/accepted): lời mời riêng chỉ gửi cho tài xế đó, 3 phút, không tự chuyển sang tài xế khác; khách chọn `retry_private_booking` (gửi lại) hoặc `release_private_booking` (tìm tài xế khác). User App: màn `FavoriteDriversScreen` (mở từ ô "Tài xế quen" ở Home), `PreferredDriverBanner` ở 3 màn đặt xe, tab "Tài xế yêu thích" của HireDriver dùng danh sách thật.
+- **Backend chuyến đi cho Driver**: chưa có policy/RPC cho tài xế xem hoặc nhận chuyến, cập nhật trạng thái, lời mời điều phối hay Realtime. Bảng `drivers` đã có qua migration `007`; rating đã có qua `008`.
 - **Admin**: cấu hình giá (rush hour, ban đêm, thời tiết...), trung tâm bảo dưỡng và gói (hiện tĩnh trong app), duyệt tài xế.
 - Giá do **client tính và gửi lên** nên sửa được; sau này tính phía server theo quy tắc giá của admin. `utils/pricing.js` chỉ là chỗ giữ tạm (tham khảo bảng Xanh SM Car TP.HCM; hệ số xe 7 chỗ ×1,2, 16 chỗ ×1,8, cao cấp ×1,6 là **số mẫu tự đặt**).
 - Chuyển key Goong sang Edge Function; tạo README cho partner (cách cài, cách tạo `.env`, key gửi riêng không qua GitHub).
@@ -177,7 +177,7 @@ EXPO_PUBLIC_GOONG_MAPTILES_KEY=...
 - `Image source={{ uri: '' }}` ở danh sách tài xế mẫu (Thuê tài xế) có thể gây cảnh báo.
 - Cảnh báo `SafeAreaView has been deprecated`: nên chuyển sang `react-native-safe-area-context` khi dọn dẹp.
 - `tsconfig.json` bị Expo tự sửa (bỏ `.expo/types`, `expo-env.d.ts`) sau khi bỏ `typedRoutes`, an toàn để commit.
-- Sau nâng cấp SDK 58: `expo-doctor` đạt 20/20; `npm audit` báo 3 lỗ hổng mức high (chủ ý **chưa** chạy `npm audit fix`); Expo Go SDK 58 chưa phát hành trên App Store/Google Play tính đến 28/10/2026.
+- Còn: `npm audit` có cảnh báo (chủ ý **chưa** chạy `npm audit fix`), `expo-doctor` 20/21 (check "React Native Directory" lỗi phía server, bỏ qua), Expo báo có bản 57.0.26 (**chưa** nâng).
 - Free tier Supabase có thể tạm dừng project khi lâu không hoạt động, cần kiểm tra trước ngày demo.
 
 ## 9. QUY TẮC LÀM VIỆC (BẮT BUỘC)
@@ -198,7 +198,7 @@ EXPO_PUBLIC_GOONG_MAPTILES_KEY=...
 
 **Quy trình**
 11. Làm từng bước nhỏ: sửa → hướng dẫn tôi test trên iPhone → tôi xác nhận → mới sang bước tiếp theo. Không tự chạy sang tính năng kế tiếp.
-12. Bạn có đọc được file trong repo, **hãy tự đọc file liên quan** thay vì bắt tôi dán; nhưng không đoán khi chưa thấy code. Nếu thiếu thông tin hoặc không chắc, **nói rõ là không chắc**, đừng khẳng định. Đặc biệt với SDK 58 (mới) và API Goong: kiến thức của bạn có thể cũ, hãy kiểm chứng bằng log thực tế trước khi kết luận.
+12. Bạn có đọc được file trong repo, **hãy tự đọc file liên quan** thay vì bắt tôi dán; nhưng không đoán khi chưa thấy code. Nếu thiếu thông tin hoặc không chắc, **nói rõ là không chắc**, đừng khẳng định. Đặc biệt với SDK 57 (mới) và API Goong: kiến thức của bạn có thể cũ, hãy kiểm chứng bằng log thực tế trước khi kết luận.
 13. Khi có lỗi: phân tích theo log/code thật tôi cung cấp. Không sửa package mù quáng.
 14. Sau mỗi thay đổi, nói rõ: file nào đã sửa, sửa gì, vì sao, cách test, rồi đề xuất lệnh commit.
 15. Với file nhỏ/vừa tôi thích nhận **file đầy đủ** kèm danh sách những gì đã sửa, tránh bắt tôi ghép đoạn code (tôi dễ nhầm). Với việc đơn giản, trả lời thẳng "Đúng/Không, sửa ở file X, chỗ Y".

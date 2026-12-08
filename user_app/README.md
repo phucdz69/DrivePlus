@@ -1,6 +1,6 @@
 # DrivePlus
 
-Ứng dụng mobile đặt xe và chăm sóc xe, xây dựng bằng React Native 0.88, Expo SDK 58, React Navigation và Supabase. Repository riêng tư: partner cần được cấp quyền truy cập trước khi clone.
+Ứng dụng mobile đặt xe và chăm sóc xe, xây dựng bằng React Native, Expo SDK 57, React Navigation và Supabase. Repository riêng tư: partner cần được cấp quyền truy cập trước khi clone.
 
 ## Chạy ứng dụng
 
@@ -30,8 +30,6 @@ EXPO_ROUTER_DISABLE_RN_NAVIGATION_CHECK=1 npx expo start -c
 ```
 
 Mở Expo Go trên điện thoại và quét QR. `-c` xóa cache Metro, nên dùng sau khi vừa tạo hoặc sửa `.env`.
-
-**Lưu ý SDK 58:** tính đến ngày 28/10/2026, Expo Go SDK 58 chưa có trên App Store/Google Play. Expo Go SDK 57 sẽ không tương thích; cần chờ Expo Go SDK 58 được phát hành trước khi kiểm thử trên iPhone theo cách này.
 
 ## Supabase
 

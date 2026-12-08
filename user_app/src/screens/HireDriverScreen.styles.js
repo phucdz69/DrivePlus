@@ -1,6 +1,4 @@
-import { StyleSheet, Dimensions } from 'react-native';
-
-const MAP_HEIGHT = Math.round(Dimensions.get('window').height * 0.3);
+import { StyleSheet } from 'react-native';
 
 export const styles = StyleSheet.create({
   safeArea: {
@@ -29,14 +27,41 @@ export const styles = StyleSheet.create({
     width: 36,
   },
 
-  // Bản đồ cố định phía trên
+  // Bản đồ cố định phía trên (chiều cao linh hoạt theo màn hình)
   mapContainer: {
-    height: MAP_HEIGHT,
     width: '100%',
+    overflow: 'hidden',
+    backgroundColor: '#E2E8F0',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E2E8F0',
   },
   map: {
     width: '100%',
     height: '100%',
+  },
+  mapToggleBtn: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  mapToggleText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#1E293B',
   },
   // Nhãn thời gian • quãng đường nổi trên bản đồ
   routeChip: {
@@ -158,6 +183,125 @@ export const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#1E293B',
   },
+
+  // Khối chọn số giờ thuê
+  hoursSection: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  hoursHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 12,
+  },
+  hoursHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  hoursHeaderTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  hoursMinNote: {
+    fontSize: 12,
+    color: '#64748B',
+    fontWeight: '500',
+  },
+  hoursControlsStack: {
+    gap: 10,
+  },
+  stepperContainer: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    gap: 10,
+  },
+  stepBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.06,
+    shadowRadius: 2,
+    elevation: 1,
+  },
+  stepBtnDisabled: {
+    opacity: 0.4,
+  },
+  hoursCenterBox: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hoursValueText: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+  },
+  hoursSubText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 1,
+  },
+  quickChipsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    width: '100%',
+  },
+  hourChip: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  hourChipActive: {
+    backgroundColor: '#EFF6FF',
+    borderColor: '#0047FF',
+  },
+  hourChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#64748B',
+  },
+  hourChipTextActive: {
+    color: '#0047FF',
+    fontWeight: '700',
+  },
+
   tabContainer: {
     flexDirection: 'row',
     backgroundColor: '#F1F5F9',
@@ -229,6 +373,8 @@ export const styles = StyleSheet.create({
   },
   driverInfo: {
     flex: 1,
+    minWidth: 0,
+    paddingRight: 72,
   },
   driverName: {
     fontSize: 15,

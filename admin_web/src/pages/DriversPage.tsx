@@ -1,5 +1,13 @@
-import React, { useEffect, useState, useMemo } from 'react'
-import { listDrivers, setDriverStatus, subscribeToDrivers, type DriverRow } from '@/services/driverAdminService'
+import React, { useEffect, useState } from 'react'
+import {
+  getAutoApprove,
+  getPendingDriversCount,
+  listDrivers,
+  setAutoApprove,
+  setDriverStatus,
+  subscribeToDrivers,
+  type DriverRow,
+} from '@/services/driverAdminService'
 import { StatusBadge } from '@/components/shared/StatusBadge'
 import { DriverDetailDrawer } from '@/components/drivers/DriverDetailDrawer'
 import { formatDateTime } from '@/lib/format'
@@ -19,16 +27,22 @@ export default function DriversPage() {
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'suspended' | 'all'>('pending')
   const [search, setSearch] = useState<string>('')
   const [isLoading, setIsLoading] = useState<boolean>(true)
+  const [pendingCount, setPendingCount] = useState<number>(0)
+  const [autoApprove, setAutoApproveState] = useState<boolean>(false)
+  const [togglingAuto, setTogglingAuto] = useState<boolean>(false)
   const [selectedDriver, setSelectedDriver] = useState<DriverRow | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false)
 
   const fetchDrivers = async () => {
     setIsLoading(true)
-    const { data, error } = await listDrivers({
-      status: activeTab,
-      search,
-    })
+    const [{ data, error }, pCount, autoVal] = await Promise.all([
+      listDrivers({ status: activeTab, search }),
+      getPendingDriversCount(),
+      getAutoApprove(),
+    ])
     setIsLoading(false)
+    setPendingCount(pCount)
+    setAutoApproveState(autoVal)
 
     if (error) {
       toast.error('Lỗi tải danh sách tài xế: ' + error.message)
@@ -50,10 +64,22 @@ export default function DriversPage() {
     return () => unsub()
   }, [activeTab, search])
 
-  // Đếm số lượng tài xế pending
-  const pendingCount = useMemo(() => {
-    return drivers.filter((d) => d.status === 'pending').length
-  }, [drivers])
+  const handleToggleAutoApprove = async () => {
+    setTogglingAuto(true)
+    const next = !autoApprove
+    const { data, error } = await setAutoApprove(next)
+    setTogglingAuto(false)
+    if (error) {
+      toast.error('Không đổi được chế độ duyệt: ' + error.message)
+      return
+    }
+    setAutoApproveState(Boolean(data))
+    toast.success(
+      data
+        ? 'Đã bật Tự động duyệt tài xế mới (chế độ demo).'
+        : 'Đã chuyển sang Duyệt thủ công: tài xế mới sẽ vào mục Chờ duyệt.'
+    )
+  }
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -91,13 +117,30 @@ export default function DriversPage() {
           </p>
         </div>
 
-        <button
-          onClick={fetchDrivers}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-xs transition"
-        >
-          <IoReloadOutline className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
-          Làm mới
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={togglingAuto}
+            onClick={handleToggleAutoApprove}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl border transition shadow-xs ${
+              autoApprove
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+            }`}
+            title="Chuyển đổi giữa duyệt thủ công (vào mục Chờ duyệt) và tự động duyệt khi đăng ký"
+          >
+            <span className={`w-2 h-2 rounded-full ${autoApprove ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+            {autoApprove ? 'Tự động duyệt: BẬT' : 'Duyệt thủ công: BẬT'}
+          </button>
+
+          <button
+            onClick={fetchDrivers}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 shadow-xs transition"
+          >
+            <IoReloadOutline className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
+            Làm mới
+          </button>
+        </div>
       </div>
 
       {/* Tabs & Search Bar */}
