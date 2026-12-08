@@ -175,6 +175,34 @@ create trigger bookings_preferred_before_insert
   before insert on public.bookings
   for each row execute function public.bookings_before_insert_preferred();
 
+-- Trigger chống spam: mỗi khách chỉ được có tối đa 1 chuyến đi đang chờ hoặc đang chạy tại cùng thời điểm
+create or replace function public.enforce_single_active_booking_per_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.status in ('pending', 'accepted', 'arrived', 'in_progress') then
+    perform pg_advisory_xact_lock(hashtext('booking_user_' || new.user_id::text));
+    if exists (
+      select 1 from public.bookings b
+       where b.user_id = new.user_id
+         and b.status in ('pending', 'accepted', 'arrived', 'in_progress')
+    ) then
+      raise exception 'ACTIVE_BOOKING_EXISTS: Bạn đang có một chuyến đi chưa hoàn thành.'
+        using errcode = 'P0001';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists bookings_single_active_per_user on public.bookings;
+create trigger bookings_single_active_per_user
+  before insert on public.bookings
+  for each row execute function public.enforce_single_active_booking_per_user();
+
 -- RLS & phân quyền trên bookings (khách không tự update trực tiếp, phải qua RPC hủy)
 alter table public.bookings enable row level security;
 

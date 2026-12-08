@@ -33,7 +33,7 @@ jobs:
         run: npm ci
 
       - name: Run unit & API tests
-        run: node --test test/pricing.test.js test/dispatch.test.js test/bookings.test.js test/smoke.test.js
+        run: node --test test/pricing.test.js test/dispatch.test.js test/bookings.test.js test/smoke.test.js test/protection.test.js
 
   driver-app-tests:
     name: Driver App Unit Tests

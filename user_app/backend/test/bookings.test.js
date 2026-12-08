@@ -134,6 +134,7 @@ test('POST /bookings - Validation, Pricing, Admin client & Trigger handling', as
       supabaseUrl: 'http://localhost:54321',
       anonKey: 'anon',
       serviceKey: 'service',
+      rateLimit: false,
     },
     admin: mockAdmin,
     goong: mockGoong,

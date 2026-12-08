@@ -213,14 +213,48 @@ const ALLOWED_DETAIL_KEYS = [
   'support',
 ];
 
+const ACTIVE_BOOKING_STATUSES = ['pending', 'accepted', 'arrived', 'in_progress'];
+
 export function bookingsRouter(goong, admin) {
   const r = Router();
+  const inFlightBookingUsers = new Set();
 
   // Tạo chuyến đi mới (đã qua requireAuth)
   r.post('/', async (req, res) => {
+    const userId = req.user?.id;
+    if (!userId) {
+      return res.status(401).json({ error: 'Yêu cầu đăng nhập' });
+    }
+    if (inFlightBookingUsers.has(userId)) {
+      return res.status(409).json({
+        error: 'Yêu cầu đặt xe của bạn đang được xử lý, vui lòng đợi vài giây.',
+        code: 'BOOKING_IN_PROGRESS',
+      });
+    }
+
+    inFlightBookingUsers.add(userId);
     try {
-      if (!req.user?.id) {
-        return res.status(401).json({ error: 'Yêu cầu đăng nhập' });
+      // 0. Kiểm tra người dùng có đang có chuyến chưa hoàn thành không (chống spam nhiều cuốc / nhiều thiết bị)
+      const bookingsTable = admin?.from?.('bookings');
+      if (typeof bookingsTable?.select === 'function') {
+        const { data: activeRows, error: activeErr } = await bookingsTable
+          .select('id, status, service_type, created_at')
+          .eq('user_id', userId)
+          .in('status', ACTIVE_BOOKING_STATUSES)
+          .limit(1);
+
+        if (activeErr) {
+          console.warn('[POST /bookings] Không kiểm tra được chuyến đang chạy:', activeErr.message || activeErr);
+        } else if (Array.isArray(activeRows) && activeRows.length > 0) {
+          const existing = activeRows[0];
+          return res.status(409).json({
+            error:
+              'Bạn đang có một chuyến đi chưa hoàn thành. Vui lòng hoàn tất hoặc hủy chuyến hiện tại trước khi đặt chuyến mới.',
+            code: 'ACTIVE_BOOKING_EXISTS',
+            active_booking_id: existing.id,
+            active_booking_status: existing.status,
+          });
+        }
       }
 
       // 1. Phân giải & chuẩn hóa service_type
@@ -554,6 +588,18 @@ export function bookingsRouter(goong, admin) {
 
       if (insertError) {
         console.warn('[POST /bookings] Lỗi insert:', insertError.message || insertError);
+        const isActiveExists =
+          insertError.message?.includes('ACTIVE_BOOKING_EXISTS') ||
+          insertError.details?.includes('ACTIVE_BOOKING_EXISTS');
+
+        if (isActiveExists) {
+          return res.status(409).json({
+            error:
+              'Bạn đang có một chuyến đi chưa hoàn thành. Vui lòng hoàn tất hoặc hủy chuyến hiện tại trước khi đặt chuyến mới.',
+            code: 'ACTIVE_BOOKING_EXISTS',
+          });
+        }
+
         const isInsufficient =
           insertError.code === 'P0001' ||
           insertError.message?.includes('INSUFFICIENT_WALLET_BALANCE') ||
@@ -584,6 +630,8 @@ export function bookingsRouter(goong, admin) {
     } catch (err) {
       console.error('[POST /bookings] Ngoại lệ không mong muốn:', err);
       return res.status(400).json({ error: err.message || 'Lỗi xử lý đặt chuyến' });
+    } finally {
+      inFlightBookingUsers.delete(userId);
     }
   });
 

@@ -31,7 +31,9 @@ import {
   startDriverLocationTracking,
   stopDriverLocationTracking,
 } from '../services/locationTracking';
+import { supabase } from '../services/supabaseClient';
 import { getErrorCode } from '../utils/errors';
+import { notify } from '../utils/notify';
 
 const DriverSessionContext = createContext(undefined);
 
@@ -60,6 +62,8 @@ export const DriverSessionProvider = ({ children }) => {
   }, [state]);
   const acceptingRef = useRef(false);
   const advancingRef = useRef(false);
+  const togglingOnlineRef = useRef(false);
+  const deviceSessionIdRef = useRef(`${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
   const isOnline = state.phase !== PHASE.OFFLINE && state.phase !== PHASE.GOING_ONLINE;
   const bookingId = state.booking?.id ?? null;
@@ -199,6 +203,46 @@ export const DriverSessionProvider = ({ children }) => {
     setTrackingMode(hasActiveTrip ? 'trip' : 'idle', hasActiveTrip ? bookingId : null);
   }, [isOnline, bookingId, bookingStatus]);
 
+  // Chống xung đột đa thiết bị: chỉ thiết bị mới nhất bật trực tuyến giữ quyền phát GPS & nhận cuốc.
+  useEffect(() => {
+    if (!driverId || !isOnline || !supabase) return undefined;
+    const mySessionId = deviceSessionIdRef.current;
+    const channel = supabase
+      .channel(`driver_device_lock_${driverId}`, {
+        config: { broadcast: { self: false } },
+      })
+      .on('broadcast', { event: 'session_takeover' }, async ({ payload }) => {
+        if (!payload?.sessionId || payload.sessionId === mySessionId) return;
+        await stopDriverLocationTracking();
+        const currentPhase = stateRef.current.phase;
+        if (currentPhase === PHASE.IDLE || currentPhase === PHASE.OFFERED) {
+          dispatch({ type: 'GO_OFFLINE' });
+          notify(
+            'Tài khoản đang trực tuyến ở thiết bị khác',
+            'Thiết bị này đã tự động dừng phát GPS và chuyển sang ngoại tuyến để tránh xung đột vị trí.',
+          );
+        } else {
+          notify(
+            'Phát hiện thiết bị khác đang trực tuyến',
+            'Thiết bị này đã tạm dừng phát GPS để tránh nhảy vị trí trên bản đồ.',
+          );
+        }
+      })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          channel.send({
+            type: 'broadcast',
+            event: 'session_takeover',
+            payload: { sessionId: mySessionId, at: Date.now() },
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [driverId, isOnline]);
+
   // Khi tài xế chạy bản Web và đóng tab lúc đang rảnh: cố gắng gửi yêu cầu chuyển về offline ngay.
   useEffect(() => {
     if (Platform.OS !== 'web' || !isOnline || bookingId || typeof window === 'undefined') return undefined;
@@ -225,32 +269,42 @@ export const DriverSessionProvider = ({ children }) => {
   }, [offerId, offerDeadline]);
 
   const goOnline = useCallback(async () => {
-    if (stateRef.current.phase !== PHASE.OFFLINE) return;
-    dispatch({ type: 'GO_ONLINE' });
+    if (togglingOnlineRef.current || stateRef.current.phase !== PHASE.OFFLINE) return;
+    togglingOnlineRef.current = true;
+    try {
+      dispatch({ type: 'GO_ONLINE' });
 
-    const tracking = await startDriverLocationTracking(driverId);
-    if (tracking.error) {
-      dispatch({ type: 'ONLINE_FAIL', error: tracking.error.message });
-      return;
-    }
+      const tracking = await startDriverLocationTracking(driverId);
+      if (tracking.error) {
+        dispatch({ type: 'ONLINE_FAIL', error: tracking.error.message });
+        return;
+      }
 
-    // Ghi is_online + vị trí trong cùng một lệnh để server điều phối ngay các chuyến đang chờ.
-    const result = await setOnline(true, tracking.data.coords);
-    if (result.error) {
-      await stopDriverLocationTracking();
-      dispatch({ type: 'ONLINE_FAIL', error: result.error.message });
-      return;
+      // Ghi is_online + vị trí trong cùng một lệnh để server điều phối ngay các chuyến đang chờ.
+      const result = await setOnline(true, tracking.data.coords);
+      if (result.error) {
+        await stopDriverLocationTracking();
+        dispatch({ type: 'ONLINE_FAIL', error: result.error.message });
+        return;
+      }
+      dispatch({ type: 'ONLINE_OK' });
+      reconcile();
+    } finally {
+      togglingOnlineRef.current = false;
     }
-    dispatch({ type: 'ONLINE_OK' });
-    reconcile();
   }, [driverId, reconcile]);
 
   const goOffline = useCallback(async () => {
-    if (stateRef.current.phase !== PHASE.IDLE) return;
-    const result = await setOnline(false);
-    if (result.error) return;
-    await stopDriverLocationTracking();
-    dispatch({ type: 'GO_OFFLINE' });
+    if (togglingOnlineRef.current || stateRef.current.phase !== PHASE.IDLE) return;
+    togglingOnlineRef.current = true;
+    try {
+      const result = await setOnline(false);
+      if (result.error) return;
+      await stopDriverLocationTracking();
+      dispatch({ type: 'GO_OFFLINE' });
+    } finally {
+      togglingOnlineRef.current = false;
+    }
   }, []);
 
   // Chặn bấm hai lần bằng ref (setState chưa kịp render). Kết quả cuối cùng do server quyết định.
