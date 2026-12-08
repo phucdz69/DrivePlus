@@ -1,0 +1,130 @@
+name: DrivePlus CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend Unit & API Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: user_app/backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: user_app/backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit & API tests
+        run: node --test test/pricing.test.js test/dispatch.test.js test/bookings.test.js test/smoke.test.js
+
+  driver-app-tests:
+    name: Driver App Unit Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: driver_app
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run Driver App unit tests
+        run: npm test
+
+  admin-web-ci:
+    name: Admin Web Tests & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin_web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin_web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Admin Web unit tests
+        run: npm test
+
+      - name: Type-check and build Admin Web
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-placeholder-key
+        run: npm run build
+
+  repo-config-and-sql-check:
+    name: SQL Migrations & App Config Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify SQL migrations and JSON configs
+        run: |
+          node -e "
+          const fs = require('node:fs');
+          const migrations = [
+            'supabase/migrations/01_users_and_drivers.sql',
+            'supabase/migrations/02_bookings_and_pricing.sql',
+            'supabase/migrations/03_maintenance_and_inspection.sql',
+            'supabase/migrations/04_cancellations_and_penalties.sql',
+            'supabase/migrations/05_dispatch_and_ride_lifecycle.sql',
+            'supabase/migrations/06_wallet_and_payments.sql',
+            'supabase/migrations/07_admin_portal.sql',
+            'supabase/migrations/08_notifications_and_realtime.sql',
+          ];
+          for (const file of migrations) {
+            if (!fs.existsSync(file)) throw new Error('Missing migration: ' + file);
+            const content = fs.readFileSync(file, 'utf8').trim();
+            if (!content) throw new Error('Empty migration: ' + file);
+          }
+          const jsonFiles = [
+            'user_app/package.json',
+            'user_app/app.json',
+            'user_app/vercel.json',
+            'driver_app/package.json',
+            'driver_app/app.json',
+            'admin_web/package.json',
+            'user_app/backend/package.json',
+          ];
+          for (const file of jsonFiles) {
+            if (!fs.existsSync(file)) throw new Error('Missing config: ' + file);
+            JSON.parse(fs.readFileSync(file, 'utf8'));
+          }
+          console.log('Verified', migrations.length, 'SQL migrations and', jsonFiles.length, 'JSON configs.');
+          "
