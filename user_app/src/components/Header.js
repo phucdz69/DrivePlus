@@ -1,11 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
+import NavigationName from '../constants/NavigationName';
 import { useAuth } from '../context/AuthContext';
 import {
   getMyNotifications,
+  getPendingQuotedMaintenance,
   markAllNotificationsRead,
   markNotificationRead,
+  sortAndMergeUserNotifications,
   subscribeToNotifications,
 } from '../services/notificationService';
 import { showAlert } from '../utils/notify';
@@ -13,18 +17,28 @@ import NotificationsModal from './NotificationsModal';
 import SideMenu from './SideMenu';
 
 const Header = () => {
+  const navigation = useNavigation();
   const { profile } = useAuth();
   const [menuVisible, setMenuVisible] = useState(false);
   const [notifVisible, setNotifVisible] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [missingTable, setMissingTable] = useState(false);
+  const pendingQuotesRef = useRef([]);
   const initial = (profile?.full_name || 'U').charAt(0).toUpperCase();
   const unreadCount = notifications.filter((n) => !n.is_read).length;
 
   const loadNotifications = useCallback(async () => {
-    const res = await getMyNotifications();
+    const [res, quotesRes] = await Promise.all([
+      getMyNotifications(),
+      getPendingQuotedMaintenance(),
+    ]);
     setMissingTable(Boolean(res.missingTable));
-    if (!res.error) setNotifications(res.data ?? []);
+    if (!quotesRes.error) {
+      pendingQuotesRef.current = quotesRes.data ?? [];
+    }
+    if (!res.error) {
+      setNotifications(sortAndMergeUserNotifications(res.data ?? [], pendingQuotesRef.current));
+    }
   }, []);
 
   useEffect(() => {
@@ -32,19 +46,53 @@ const Header = () => {
     loadNotifications();
     return subscribeToNotifications(profile.id, (inserted) => {
       if (!inserted) return;
-      setNotifications((prev) => [inserted, ...prev]);
+      const tagged =
+        inserted.type === 'maintenance_quote'
+          ? { ...inserted, needsAction: true }
+          : inserted;
+      setNotifications((prev) =>
+        sortAndMergeUserNotifications([tagged, ...prev], pendingQuotesRef.current),
+      );
+      if (inserted.type === 'maintenance_quote' || inserted.type === 'maintenance_completed') {
+        loadNotifications();
+      }
       showAlert(inserted.title, inserted.body);
     });
   }, [loadNotifications, profile?.id]);
 
   const handleMarkRead = async (id) => {
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    setNotifications((prev) =>
+      sortAndMergeUserNotifications(
+        prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)),
+        pendingQuotesRef.current,
+      ),
+    );
     await markNotificationRead(id);
   };
 
   const handleMarkAllRead = async () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    setNotifications((prev) =>
+      sortAndMergeUserNotifications(
+        prev.map((n) => ({ ...n, is_read: true })),
+        pendingQuotesRef.current,
+      ),
+    );
     await markAllNotificationsRead();
+  };
+
+  const handlePressNotification = async (item) => {
+    if (!item) return;
+    if (!item.isSynthetic) {
+      await handleMarkRead(item.id);
+    }
+    if (
+      item.type === 'maintenance_quote' ||
+      item.type === 'maintenance_completed' ||
+      item.needsAction
+    ) {
+      setNotifVisible(false);
+      navigation.navigate(NavigationName.Activity);
+    }
   };
 
   return (
@@ -83,6 +131,7 @@ const Header = () => {
         missingTable={missingTable}
         onMarkRead={handleMarkRead}
         onMarkAllRead={handleMarkAllRead}
+        onPressItem={handlePressNotification}
       />
     </View>
   );

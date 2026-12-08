@@ -195,9 +195,13 @@ const ActivityScreen = () => {
       };
     });
 
-    const merged = [...trips, ...maintenance].sort(
-      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-    );
+    const isPendingQuote = (x) => x.kind === 'maintenance' && x.status === 'quoted';
+    const merged = [...trips, ...maintenance].sort((a, b) => {
+      const aQuote = isPendingQuote(a) ? 1 : 0;
+      const bQuote = isPendingQuote(b) ? 1 : 0;
+      if (aQuote !== bQuote) return bQuote - aQuote;
+      return new Date(b.createdAt) - new Date(a.createdAt);
+    });
 
     setItems(merged);
     setIsLoading(false);

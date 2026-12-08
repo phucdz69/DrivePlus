@@ -17,6 +17,7 @@ import {
   getMyNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  sortNotifications,
   subscribeToNotifications,
 } from '../services/notificationApi';
 import { loadManualLocation, setManualLocation, switchToGps } from '../services/locationTracking';
@@ -164,7 +165,7 @@ export default function DriverHomeScreen() {
     loadNotifications();
     return subscribeToNotifications(user.id, (inserted) => {
       if (!inserted) return;
-      setNotifications((prev) => [inserted, ...prev]);
+      setNotifications((prev) => sortNotifications([inserted, ...prev]));
       notify(inserted.title, inserted.body);
     });
   }, [loadNotifications, user?.id]);

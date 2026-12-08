@@ -72,7 +72,6 @@ export default function MaintenanceJobScreen() {
   useEffect(() => {
     if (job || summary) return;
     if (error === 'MAINTENANCE_CANCELLED') {
-      notify('Đơn đã bị hủy', getErrorMessage(error));
       clearError();
     }
     navigation.navigate(NavigationName.DriverTabs);

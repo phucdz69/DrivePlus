@@ -53,7 +53,11 @@ as $$
 declare
   v_total bigint;
 begin
-  if new.status = 'quoted' and old.status is distinct from 'quoted' then
+  if new.status = 'quoted' and (
+    old.status is distinct from 'quoted'
+    or new.repair_quote is distinct from old.repair_quote
+    or new.transport_fee is distinct from old.transport_fee
+  ) then
     v_total := round(coalesce(new.repair_quote, 0) + coalesce(new.transport_fee, 0))::bigint;
     insert into public.notifications (user_id, title, body, type, ref_id)
     values (

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, radius } from '../theme';
@@ -25,6 +25,14 @@ export default function NotificationsModal({
   onMarkRead,
   onMarkAllRead,
 }) {
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    if (visible) {
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [visible]);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -43,7 +51,7 @@ export default function NotificationsModal({
             </View>
           </View>
 
-          <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+          <ScrollView ref={scrollRef} style={styles.list} showsVerticalScrollIndicator={false}>
             {missingTable ? (
               <Text style={styles.empty}>
                 Hãy chạy file 035_driver_profile_notifications_and_sync.sql trong Supabase để bật hộp thư thông báo.

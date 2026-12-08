@@ -126,6 +126,9 @@ const TripTrackingScreen = () => {
   const requeuedTimeoutRef = useRef(null);
   const userCancelledRef = useRef(false);
   const cancelDoneRef = useRef(false);
+  const completedAlertShownRef = useRef(false);
+  const cancelledAlertShownRef = useRef(false);
+  const isFetchingRef = useRef(false);
   const pollingIntervalRef = useRef(null);
   const lastEtaFetchRef = useRef({ at: 0, lat: null, lng: null, status: null });
   const showCancelModalRef = useRef(showCancelModal);
@@ -142,6 +145,9 @@ const TripTrackingScreen = () => {
   useEffect(() => {
     cancelDoneRef.current = false;
     userCancelledRef.current = false;
+    completedAlertShownRef.current = false;
+    cancelledAlertShownRef.current = false;
+    prevStatusRef.current = null;
     return () => {
       stopPolling();
       if (requeuedTimeoutRef.current) {
@@ -154,7 +160,7 @@ const TripTrackingScreen = () => {
 
   // Hàm tải dữ liệu một lần
   const fetchTripData = useCallback(async () => {
-    if (!bookingId) return;
+    if (!bookingId || isFetchingRef.current) return;
     // Bỏ qua polling nếu khách đã hủy thành công, đang gửi yêu cầu hủy, hoặc đang mở modal
     if (
       cancelDoneRef.current ||
@@ -165,6 +171,7 @@ const TripTrackingScreen = () => {
       return;
     }
 
+    isFetchingRef.current = true;
     try {
       const { data: bData, error: bError } = await getBookingBrief(bookingId);
       // Nếu trong lúc chờ mạng mà khách đã bấm hủy hoặc đã hủy xong -> bỏ qua ngay kết quả này
@@ -202,6 +209,7 @@ const TripTrackingScreen = () => {
 
       // Xử lý tình huống: chuyến chuyển sang trạng thái cancelled
       if (newStatus === 'cancelled' && oldStatus !== 'cancelled') {
+        prevStatusRef.current = 'cancelled';
         stopPolling();
 
         // Mọi alert hủy CHỈ được hiện khi:
@@ -210,10 +218,12 @@ const TripTrackingScreen = () => {
           cancelDoneRef.current ||
           userCancelledRef.current ||
           showCancelModalRef.current ||
-          isBookingCancelledByUser(bookingId)
+          isBookingCancelledByUser(bookingId) ||
+          cancelledAlertShownRef.current
         ) {
           return;
         }
+        cancelledAlertShownRef.current = true;
 
         if (oldStatus === 'pending') {
           // Chỉ hiện khi: khách không tự hủy VÀ trước đó đang pending (hệ thống hủy do timeout)
@@ -248,37 +258,41 @@ const TripTrackingScreen = () => {
         (oldStatus === 'in_progress' || oldStatus === 'arrived' || oldStatus === 'accepted') &&
         newStatus === 'completed'
       ) {
+        prevStatusRef.current = 'completed';
         stopPolling();
-        if (Platform.OS === 'web') {
-          window.alert('Chuyến đi đã hoàn thành!\nCảm ơn bạn đã lựa chọn và đồng hành cùng DrivePlus.');
-          if (bData.driver_id) {
-            navigation.navigate(NavigationName.Rating, {
-              bookingId,
-              driverId: bData.driver_id,
-            });
+        if (!completedAlertShownRef.current) {
+          completedAlertShownRef.current = true;
+          if (Platform.OS === 'web') {
+            window.alert('Chuyến đi đã hoàn thành!\nCảm ơn bạn đã lựa chọn và đồng hành cùng DrivePlus.');
+            if (bData.driver_id) {
+              navigation.navigate(NavigationName.Rating, {
+                bookingId,
+                driverId: bData.driver_id,
+              });
+            } else {
+              goHome(navigation);
+            }
           } else {
-            goHome(navigation);
+            Alert.alert(
+              'Chuyến đi đã hoàn thành',
+              'Cảm ơn bạn đã lựa chọn và đồng hành cùng DrivePlus.',
+              [
+                { text: 'Về trang chủ', onPress: () => goHome(navigation) },
+                ...(bData.driver_id
+                  ? [
+                      {
+                        text: 'Đánh giá tài xế',
+                        onPress: () =>
+                          navigation.navigate(NavigationName.Rating, {
+                            bookingId,
+                            driverId: bData.driver_id,
+                          }),
+                      },
+                    ]
+                  : []),
+              ]
+            );
           }
-        } else {
-          Alert.alert(
-            'Chuyến đi đã hoàn thành',
-            'Cảm ơn bạn đã lựa chọn và đồng hành cùng DrivePlus.',
-            [
-              { text: 'Về trang chủ', onPress: () => goHome(navigation) },
-              ...(bData.driver_id
-                ? [
-                    {
-                      text: 'Đánh giá tài xế',
-                      onPress: () =>
-                        navigation.navigate(NavigationName.Rating, {
-                          bookingId,
-                          driverId: bData.driver_id,
-                        }),
-                    },
-                  ]
-                : []),
-            ]
-          );
         }
       }
 
@@ -339,6 +353,7 @@ const TripTrackingScreen = () => {
     } catch {
       setIsReconnecting(true);
     } finally {
+      isFetchingRef.current = false;
       setIsLoadingInitial(false);
     }
   }, [bookingId, navigation]);

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Linking, ScrollView, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
@@ -67,11 +67,19 @@ export default function ActiveRideScreen() {
   }
 
   const hasLocation = Boolean(location);
+  const cancelledNotifiedRef = useRef(false);
+
+  useEffect(() => {
+    if (bookingId) cancelledNotifiedRef.current = false;
+  }, [bookingId]);
 
   // Không còn chuyến (khách hủy, tài xế hủy, đã đóng tổng kết) thì về màn chính.
   useEffect(() => {
     if (booking) return;
-    if (error === 'CUSTOMER_CANCELLED') notify('Chuyến đã bị hủy', getErrorMessage(error));
+    if (error === 'CUSTOMER_CANCELLED' && !cancelledNotifiedRef.current) {
+      cancelledNotifiedRef.current = true;
+      notify('Chuyến đã bị hủy', getErrorMessage(error));
+    }
     navigation.navigate(NavigationName.DriverTabs);
   }, [booking, error, navigation]);
 

@@ -26,6 +26,8 @@ export const MaintenanceProvider = ({ children }) => {
   const [error, setError] = useState(null);
   const busyRef = useRef(false);
   const activeJobRef = useRef(null);
+  const notifiedApprovedIdsRef = useRef(new Set());
+  const notifiedCancelledIdsRef = useRef(new Set());
 
   useEffect(() => {
     activeJobRef.current = job;
@@ -60,18 +62,20 @@ export const MaintenanceProvider = ({ children }) => {
       onChange: (next) => {
         const prev = activeJobRef.current;
         if (next.status === 'cancelled' && prev?.status !== 'cancelled') {
-          setError('MAINTENANCE_CANCELLED');
-          notify('Đơn dịch vụ đã bị hủy', 'Khách hàng vừa hủy đơn bảo dưỡng / đăng kiểm.');
+          if (!notifiedCancelledIdsRef.current.has(next.id)) {
+            notifiedCancelledIdsRef.current.add(next.id);
+            setError('MAINTENANCE_CANCELLED');
+            notify('Đơn dịch vụ đã bị hủy', 'Khách hàng vừa hủy đơn bảo dưỡng / đăng kiểm.');
+          }
         } else if (!prev?.customer_approved_at && next?.customer_approved_at) {
-          playOfferAlert();
-          showOfferNotification(
-            'Khách đã xác nhận báo giá',
-            'Khách hàng đã đồng ý và thanh toán báo giá. Bạn có thể tiến hành trả xe.',
-          );
-          notify(
-            'Khách đã duyệt báo giá',
-            'Khách hàng đã đồng ý mức giá và thanh toán. Bạn có thể tiếp tục hoàn thành đơn.',
-          );
+          if (!notifiedApprovedIdsRef.current.has(next.id)) {
+            notifiedApprovedIdsRef.current.add(next.id);
+            playOfferAlert();
+            showOfferNotification(
+              'Khách đã xác nhận báo giá',
+              'Khách hàng đã đồng ý và thanh toán báo giá. Bạn có thể tiến hành trả xe.',
+            );
+          }
         }
         setJob(isJobActive(next) ? next : null);
       },
