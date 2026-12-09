@@ -18,6 +18,7 @@ import { styles } from './AirportRideScreen.styles';
 import NavigationName from '../constants/NavigationName';
 import GoongMap from '../components/GoongMap';
 import PaymentMethodPicker from '../components/PaymentMethodPicker';
+import WebDateTimePicker from '../components/WebDateTimePicker';
 import { calculateFare, formatPrice } from '../utils/pricing';
 import { createBooking, getQuote, formatErrorMessage } from '../services/bookingService';
 import { getDirections } from '../services/goongService';
@@ -794,16 +795,24 @@ export default function AirportRideScreen() {
               </TouchableOpacity>
             </View>
 
-            <DateTimePicker
-              value={tempDate}
-              mode={pickerMode}
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              onChange={handlePickerChange}
-              locale="vi-VN"
-              textColor="#000000"
-              themeVariant="light"
-              style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
-            />
+            {Platform.OS === 'web' ? (
+              <WebDateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                onChange={(next) => setTempDate(next)}
+              />
+            ) : (
+              <DateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={handlePickerChange}
+                locale="vi-VN"
+                textColor="#000000"
+                themeVariant="light"
+                style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
+              />
+            )}
           </View>
         </View>
       </Modal>

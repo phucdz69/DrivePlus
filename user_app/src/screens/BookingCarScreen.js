@@ -21,6 +21,7 @@ import { createBooking, getQuote, formatErrorMessage, buildRoutePayload } from '
 import { getCurrentPlace, getDistanceKm, watchUserLocation } from '../services/locationService';
 import GoongMap from '../components/GoongMap';
 import PaymentMethodPicker from '../components/PaymentMethodPicker';
+import WebDateTimePicker from '../components/WebDateTimePicker';
 import { MAX_PICKUPS, MAX_DESTINATIONS } from '../constants/booking';
 
 const CAR_TYPES = [
@@ -827,16 +828,24 @@ export default function BookingCarScreen() {
               </TouchableOpacity>
             </View>
 
-            <DateTimePicker
-              value={tempDate}
-              mode={pickerMode}
-              display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-              onChange={handlePickerChange}
-              locale="vi-VN"
-              textColor="#000000"
-              themeVariant="light"
-              style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
-            />
+            {Platform.OS === 'web' ? (
+              <WebDateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                onChange={(next) => setTempDate(next)}
+              />
+            ) : (
+              <DateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                display={Platform.OS === 'ios' ? 'spinner' : 'default'}
+                onChange={handlePickerChange}
+                locale="vi-VN"
+                textColor="#000000"
+                themeVariant="light"
+                style={{ height: 215, width: '100%', backgroundColor: '#FFFFFF' }}
+              />
+            )}
           </View>
         </View>
       </Modal>

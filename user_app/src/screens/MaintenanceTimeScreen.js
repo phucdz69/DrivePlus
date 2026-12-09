@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import NavigationName from '../constants/NavigationName';
+import WebDateTimePicker from '../components/WebDateTimePicker';
 import { useAuth } from '../context/AuthContext';
 import { INSPECTION_SESSION_SLOTS } from '../data/maintenanceData';
 import { styles } from './MaintenanceTimeScreen.styles';
@@ -313,30 +314,11 @@ export default function MaintenanceTimeScreen() {
               </TouchableOpacity>
             </View>
             {Platform.OS === 'web' ? (
-              <View style={{ padding: 16 }}>
-                <input
-                  type={pickerMode === 'date' ? 'date' : 'time'}
-                  value={
-                    pickerMode === 'date'
-                      ? `${pickerDate.getFullYear()}-${String(pickerDate.getMonth() + 1).padStart(2, '0')}-${String(pickerDate.getDate()).padStart(2, '0')}`
-                      : `${String(pickerDate.getHours()).padStart(2, '0')}:${String(pickerDate.getMinutes()).padStart(2, '0')}`
-                  }
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) return;
-                    const next = new Date(pickerDate);
-                    if (pickerMode === 'date') {
-                      const [y, m, d] = val.split('-').map(Number);
-                      if (y && m && d) next.setFullYear(y, m - 1, d);
-                    } else {
-                      const [hh, mm] = val.split(':').map(Number);
-                      if (!isNaN(hh) && !isNaN(mm)) next.setHours(hh, mm, 0, 0);
-                    }
-                    setPickerDate(next);
-                  }}
-                  style={{ width: '100%', padding: 12, fontSize: 16, borderRadius: 8, border: '1px solid #CBD5E1' }}
-                />
-              </View>
+              <WebDateTimePicker
+                value={pickerDate}
+                mode={pickerMode}
+                onChange={(next) => setPickerDate(next)}
+              />
             ) : (
               <DateTimePicker
                 value={pickerDate}

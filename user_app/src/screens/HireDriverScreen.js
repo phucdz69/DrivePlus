@@ -20,6 +20,7 @@ import { styles } from './HireDriverScreen.styles';
 import NavigationName from '../constants/NavigationName';
 import GoongMap from '../components/GoongMap';
 import PaymentMethodPicker from '../components/PaymentMethodPicker';
+import WebDateTimePicker from '../components/WebDateTimePicker';
 import { createBooking, getHireQuote, formatErrorMessage } from '../services/bookingService';
 import { getDirections } from '../services/goongService';
 import {
@@ -876,30 +877,11 @@ export default function HireDriverScreen() {
             </View>
 
             {Platform.OS === 'web' ? (
-              <View style={{ padding: 16 }}>
-                <input
-                  type={pickerMode === 'date' ? 'date' : 'time'}
-                  value={
-                    pickerMode === 'date'
-                      ? `${tempDate.getFullYear()}-${String(tempDate.getMonth() + 1).padStart(2, '0')}-${String(tempDate.getDate()).padStart(2, '0')}`
-                      : `${String(tempDate.getHours()).padStart(2, '0')}:${String(tempDate.getMinutes()).padStart(2, '0')}`
-                  }
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    if (!val) return;
-                    const next = new Date(tempDate);
-                    if (pickerMode === 'date') {
-                      const [y, m, d] = val.split('-').map(Number);
-                      if (y && m && d) next.setFullYear(y, m - 1, d);
-                    } else {
-                      const [hh, mm] = val.split(':').map(Number);
-                      if (!isNaN(hh) && !isNaN(mm)) next.setHours(hh, mm, 0, 0);
-                    }
-                    setTempDate(next);
-                  }}
-                  style={{ width: '100%', padding: 12, fontSize: 16, borderRadius: 8, border: '1px solid #CBD5E1' }}
-                />
-              </View>
+              <WebDateTimePicker
+                value={tempDate}
+                mode={pickerMode}
+                onChange={(next) => setTempDate(next)}
+              />
             ) : (
               <DateTimePicker
                 value={tempDate}
