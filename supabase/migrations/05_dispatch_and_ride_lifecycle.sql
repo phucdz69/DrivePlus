@@ -146,7 +146,7 @@ $$;
 revoke execute on function public.booking_dispatch_started_at(timestamptz, timestamptz, timestamptz) from public, anon, authenticated;
 revoke execute on function public.dispatch_radius_km(timestamptz) from public, anon, authenticated;
 
--- Hàm điều phối chính (bản mới nhất từ 030: bán kính động + motorbike + phạt hủy + đặt riêng)
+-- Hàm điều phối chính (bản mới nhất từ 030: bán kính động + motorbike + phạt hủy + đặt riêng + phá hòa theo rảnh lâu nhất (completed_at))
 create or replace function public.dispatch_booking(p_booking_id uuid)
 returns void
 language plpgsql
@@ -233,6 +233,9 @@ begin
              ), 4.5) as avg_rating,
              (select count(*) from public.bookings b
                where b.driver_id = d.id and b.status = 'completed') as trips,
+             (select max(b.completed_at) from public.bookings b
+               where b.driver_id = d.id and b.status = 'completed') as last_completed_at,
+             d.created_at as driver_created_at,
              public.driver_cancel_penalty(d.id) as penalty
         from public.drivers d
        where d.status = 'approved'
@@ -246,12 +249,12 @@ begin
                           where o.driver_id = d.id and (o.status = 'pending' or o.booking_id = p_booking_id))
          and public.driver_distance_km(d.lat, d.lng, v_booking.pickup_lat, v_booking.pickup_lng) <= v_radius
     )
-    select driver_id, dist, avg_rating, trips,
+    select driver_id, dist, avg_rating, trips, last_completed_at, driver_created_at,
            (0.6 * (1.0 - (dist / v_radius)) + 0.4 * (avg_rating / 5.0))
              * case when trips < 20 then 1.2 else 1.0 end
              - penalty as score
       from cands
-     order by score desc
+     order by score desc, last_completed_at asc nulls first, driver_created_at asc
      limit 5
   loop
     begin

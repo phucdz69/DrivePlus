@@ -1,0 +1,365 @@
+================================================================================
+DRIVEPLUS - GIẢI THÍCH TẤT CẢ 76 HÀM (FUNCTION) TRONG SUPABASE (MIGRATION 01 -> 08)
+================================================================================
+
+KÝ HIỆU VAI TRÒ HÀM:
+- [Trigger]         : CSDL tự động chạy ngầm mỗi khi có thao tác thêm/sửa dữ liệu.
+- [RPC - User]      : User App gọi trực tiếp qua supabase.rpc(...).
+- [RPC - Driver]    : Driver App gọi trực tiếp qua supabase.rpc(...).
+- [RPC - Admin]     : Admin Web gọi trực tiếp qua supabase.rpc(...) (bắt buộc quyền Admin).
+- [Worker]          : Backend Node.js / cron gọi định kỳ bằng quyền hệ thống (service_role).
+- [SQL / Hệ thống]  : Chỉ chạy thủ công trong SQL Editor hoặc quyền hệ thống.
+- [Nội bộ]          : Hàm phụ trợ chỉ để các hàm SQL khác gọi bên trong CSDL.
+
+
+================================================================================
+FILE 01: 01_users_and_drivers.sql (10 hàm)
+Mục đích: Quản lý hồ sơ người dùng, đăng ký/duyệt tài xế, mã tài xế và vị trí GPS.
+================================================================================
+
+1. set_updated_at()  [Trigger]
+   - Tự động gán cột updated_at = giờ hiện tại mỗi khi có bản ghi được chỉnh sửa.
+   - Giúp biết chính xác thời điểm cập nhật gần nhất mà các app không cần tự gửi giờ lên.
+
+2. driver_distance_km(lat1, lng1, lat2, lng2)  [Nội bộ]
+   - Tính khoảng cách đường chim bay (theo km) giữa 2 tọa độ bằng công thức Haversine.
+   - Dùng để tìm tài xế gần điểm đón hoặc kiểm tra điều kiện bán kính 3km -> 5km -> 8km.
+
+3. handle_new_user()  [Trigger]
+   - Chạy tự động ngay sau khi có tài khoản mới đăng ký trong bảng bảo mật auth.users.
+   - Tự động tạo dòng tương ứng trong bảng public.profiles với email, SĐT và họ tên.
+
+4. generate_driver_code()  [Nội bộ]
+   - Sinh ngẫu nhiên mã tài xế gồm 8 ký tự dạng DPxxxxxx (tránh ký tự dễ nhầm như I, O, 0, 1).
+   - Tự lặp kiểm tra để đảm bảo không bao giờ bị trùng mã giữa hai tài xế.
+
+5. drivers_set_code()  [Trigger]
+   - Chạy trước khi thêm mới tài xế vào bảng drivers; nếu chưa có mã thì tự gọi generate_driver_code().
+   - Đảm bảo 100% tài xế sau khi đăng ký đều sở hữu một mã riêng để khách đặt xe quen.
+
+6. touch_driver_location()  [Trigger]
+   - Mỗi khi app gửi tọa độ lat/lng mới lên, trigger tự làm mới location_updated_at = now().
+   - Giúp hệ thống phân biệt tài xế còn đang kết nối thật hay đã tắt app/treo máy.
+
+7. set_driver_auto_approve(p_enabled)  [SQL / Hệ thống]
+   - Bật hoặc tắt chế độ "tự động duyệt tài xế" ngay từ SQL Editor.
+   - Tiện dùng khi demo/test muốn tài xế mới đăng ký có thể chạy được ngay mà không cần chờ Admin duyệt tay.
+
+8. register_driver(p_national_id, p_vehicle_type)  [RPC - Driver]
+   - Driver App gọi sau khi đăng ký Auth để tạo hồ sơ tài xế (CCCD, loại xe, số chỗ mặc định).
+   - Tự gán trạng thái 'approved' nếu đang bật tự duyệt, ngược lại là 'pending' chờ Admin duyệt; đồng thời đổi role sang 'driver'.
+
+9. approve_driver(p_email)  [SQL / Hệ thống]
+   - Hàm tiện ích duyệt nhanh một tài xế bằng email trực tiếp trong SQL Editor.
+   - Đổi status tài xế thành 'approved' và cập nhật role thành 'driver'.
+
+10. update_my_driver_vehicle(p_vehicle_plate, p_vehicle_make, p_vehicle_model, p_vehicle_seats, p_license_class)  [RPC - Driver]
+    - Cho phép tài xế tự cập nhật biển số, hãng xe, dòng xe, số chỗ và hạng bằng lái trong trang Hồ sơ.
+    - Trả về dòng hồ sơ mới nhất mà không cho phép sửa nhầm các cột nhạy cảm như status hay driver_code.
+
+
+================================================================================
+FILE 02: 02_bookings_and_pricing.sql (7 hàm)
+Mục đích: Tạo cuốc đặt xe, chống spam đặt nhiều đơn, bảng giá, đánh giá sao và tài xế quen.
+================================================================================
+
+11. bookings_before_insert_preferred()  [Trigger]
+    - Chạy trước khi lưu chuyến đặt riêng tài xế quen: kiểm tra tài xế đó có nằm trong favorite_drivers không.
+    - Nếu hợp lệ sẽ tự điền preferred_state = 'waiting' để ưu tiên gửi lời mời cho riêng tài xế đó trước.
+
+12. enforce_single_active_booking_per_user()  [Trigger]
+    - Lớp chống spam ở tầng CSDL: chặn nếu cùng một khách hàng đã có sẵn 1 chuyến chưa kết thúc.
+    - Chặn ngay lỗi ACTIVE_BOOKING_EXISTS dù khách dùng nhiều điện thoại hoặc gửi nhiều request cùng lúc.
+
+13. driver_recent_rating(p_driver)  [Nội bộ]
+    - Tính điểm trung bình của tối đa 10 lượt đánh giá gần nhất của tài xế.
+    - Nếu tài xế mới chưa có đánh giá nào thì trả về mức trung tính 4.5 để công thức điều phối chạy công bằng.
+
+14. driver_card_of(p_driver)  [Nội bộ]
+    - Gom thông tin hiển thị an toàn của tài xế (mã, tên, xe, số chuyến, sao, online/offline, đã thích chưa).
+    - Che toàn bộ dữ liệu nhạy cảm như SĐT hay số CCCD trước khi trả về cho ứng dụng khách.
+
+15. lookup_driver_by_code(p_code)  [RPC - User]
+    - User App gọi khi khách nhập mã DPxxxxxx để tra cứu đúng hồ sơ thẻ tài xế đã được duyệt.
+    - Giúp khách xem xe, số chuyến và điểm sao của tài xế quen trước khi lưu hoặc đặt riêng.
+
+16. list_favorite_drivers()  [RPC - User]
+    - Trả về danh sách toàn bộ tài xế quen mà khách hàng đang đăng nhập đã lưu trước đó.
+    - Kèm trạng thái is_online mới nhất để khách biết tài xế nào đang sẵn sàng nhận chuyến.
+
+17. add_favorite_driver(p_code)  [RPC - User]
+    - Khách nhập mã tài xế để thêm người đó vào danh sách "Tài xế quen" (không cho tự thêm chính mình).
+    - Lưu vào bảng favorite_drivers để lần sau đặt xe riêng không cần nhập lại mã.
+
+
+================================================================================
+FILE 03: 03_maintenance_and_inspection.sql (11 hàm)
+Mục đích: Dịch vụ Lái xe hộ, Bảo dưỡng hộ & Đăng kiểm hộ (nhận xe, báo giá, duyệt giá, giao trả).
+================================================================================
+
+18. maintenance_release_driver_on_cancel()  [Trigger]
+    - Khi đơn bảo dưỡng/đăng kiểm bị hủy lúc tài xế mới tới bước nhận đơn hoặc đến nơi, tự xóa driver_stage.
+    - Nhờ đó giải phóng tài xế ngay lập tức để không bị kẹt trạng thái bận ảo.
+
+19. driver_is_busy(p_driver)  [Nội bộ]
+    - Kiểm tra nhanh một tài xế có đang vướng chuyến đi dở (accepted/arrived/in_progress) hoặc đơn bảo dưỡng nào không.
+    - Là chốt chặn dùng chung cho cả điều phối tự động, nhận lời mời, nhận đơn bảo dưỡng và gán tay từ Admin.
+
+20. list_nearby_hire_drivers(p_lat, p_lng, p_radius_km)  [RPC - User]
+    - Liệt kê các tài xế lái xe hộ đang online, vị trí mới cập nhật, không bận và nằm trong bán kính quanh khách.
+    - Tự sắp theo khoảng cách gần nhất và chỉ trả thông tin an toàn (tên, hạng GPLX, sao, tọa độ).
+
+21. list_open_maintenance()  [RPC - Driver]
+    - Driver App gọi để xem bảng các yêu cầu bảo dưỡng / đăng kiểm hộ đang ở trạng thái chờ (pending).
+    - Tự lọc bỏ các đơn mà chính tài xế đó đang đặt hoặc nếu tài xế tắt nhóm dịch vụ tương ứng.
+
+22. accept_maintenance(p_id)  [RPC - Driver]
+    - Tài xế bấm nhận một đơn bảo dưỡng/đăng kiểm: dùng khóa bản ghi FOR UPDATE và kiểm tra driver_is_busy.
+    - Đảm bảo 2 tài xế bấm cùng lúc chỉ có đúng 1 người nhận được đơn thành công.
+
+23. driver_quote_maintenance(p_id, p_transport_fee, p_repair_quote, p_garage_name, p_garage_note)  [RPC - Driver]
+    - Tài xế nhập tên xưởng/trạm, phí di chuyển và báo giá sửa chữa gửi về cho khách duyệt.
+    - Nếu tài xế sửa lại báo giá sau khi khách đã duyệt, hàm tự hủy dấu duyệt cũ để bắt buộc khách duyệt lại.
+
+24. customer_approve_maintenance_quote(p_id, p_payment_method)  [RPC - User]
+    - Khách hàng bấm đồng ý với báo giá sửa chữa từ tài xế và chọn phương thức trả (Tiền mặt hoặc Ví).
+    - Lưu lại thời điểm customer_approved_at làm dấu xác nhận hợp lệ trước khi tài xế giao trả xe.
+
+25. advance_maintenance(p_id, p_next, ...)  [RPC - Driver]
+    - Chuyển bước đơn bảo dưỡng theo đúng tuần tự: accepted -> arrived -> in_service -> delivered.
+    - Cấm chuyển sang bước giao trả xe (delivered) nếu khách chưa duyệt báo giá mới nhất.
+
+26. driver_cancel_maintenance(p_id)  [RPC - Driver]
+    - Tài xế hủy nhận đơn bảo dưỡng khi mới nhận/đến nơi (chưa đưa xe vào xưởng sửa).
+    - Trả đơn về trạng thái pending để tài xế khác trên bảng có thể vào nhận thay.
+
+27. submit_maintenance_handover(p_id, p_phase, p_paths)  [RPC - Driver]
+    - Xác thực tài xế đã tải đủ 4 ảnh khác nhau vào kho booking-proofs trước khi lưu biên bản bàn giao.
+    - Kiểm tra đúng pha pickup (lúc nhận xe) hoặc return (lúc trả xe) theo trạng thái đơn.
+
+28. get_my_maintenance_driver(p_id)  [RPC - User]
+    - User App gọi để lấy thông tin tài xế đang giữ đơn bảo dưỡng/đăng kiểm (tên, SĐT, tọa độ, sao).
+    - Chỉ trả dữ liệu nếu đúng là chủ đơn hàng để tránh lộ thông tin tài xế ra ngoài.
+
+
+================================================================================
+FILE 04: 04_cancellations_and_penalties.sql (6 hàm)
+Mục đích: Xử lý hủy chuyến từ 2 phía, tính điểm phạt tài xế và tính/trừ phí hủy chuyến của khách.
+================================================================================
+
+29. driver_cancel_penalty(p_driver)  [Nội bộ]
+    - Đếm số lần tài xế tự ý hủy cuốc trong 30 ngày gần nhất; mỗi lần phạt 0.1 điểm (tối đa 0.5).
+    - Điểm phạt này trừ thẳng vào điểm ưu tiên điều phối khiến tài xế hay hủy bị nhận ít cuốc hơn.
+
+30. driver_cancel_booking(p_booking_id, p_reason)  [RPC - Driver]
+    - Tài xế hủy chuyến ở trạng thái accepted hoặc arrived (chưa bắt đầu chở khách).
+    - Tự ghi nhận vào bảng phạt, đưa chuyến quay lại trạng thái pending và điều phối ngay cho tài xế khác.
+
+31. customer_cancel_booking(p_booking_id, p_reason)  [RPC - User]
+    - Hàm hủy chuyến cơ bản để khách hủy đơn khi tài xế chưa bắt đầu chạy.
+    - Nếu chuyến đang ở trạng thái in_progress thì từ chối hủy và báo lỗi STATE_CONFLICT.
+
+32. _calc_booking_cancel_fee(p_booking, p_now)  [Nội bộ]
+    - Tính toán số tiền phí hủy dựa trên trạng thái đơn, thời gian miễn phí 2 phút sau khi có tài xế nhận và phí theo loại xe.
+    - Dùng chung cho cả bước xem trước phí lẫn bước trừ tiền thật để số tiền hiển thị và thực thu luôn khớp 100%.
+
+33. cancel_fee_preview(p_booking_id)  [RPC - User]
+    - Trả về JSON gồm { fee, free, reason_code, free_until } để User App hiện cảnh báo cho khách xem trước.
+    - Giúp khách biết hủy lúc này có mất phí hay không trước khi bấm nút xác nhận hủy.
+
+34. cancel_booking_by_customer(p_booking_id, p_reason)  [RPC - User]
+    - Thực hiện hủy chuyến kèm thu phí hủy nếu quá hạn miễn phí: ưu tiên trừ thẳng từ ví hoặc ghi nhận dư nợ nếu dùng tiền mặt.
+    - Ghi lại lịch sử giao dịch vào wallet_transactions / payments và chuyển trạng thái chuyến sang cancelled.
+
+
+================================================================================
+FILE 05: 05_dispatch_and_ride_lifecycle.sql (26 hàm)
+Mục đích: Trái tim điều phối chuyến đi (FIFO, bán kính mở rộng, đặt riêng), vòng đời chuyến và auto-offline.
+================================================================================
+
+35. booking_dispatch_started_at(p_requeued_at, p_created_at, p_scheduled_at)  [Nội bộ]
+    - Xác định mốc thời gian bắt đầu tính chờ điều phối (ưu tiên thời điểm được xếp hàng lại, hoặc lịch hẹn/lúc tạo).
+    - Là mốc đầu vào cho hàng đợi FIFO và tính bán kính mở rộng.
+
+36. dispatch_radius_km(p_started_at)  [Nội bộ]
+    - Tính bán kính tìm tài xế động theo thời gian chờ: < 1 phút tìm trong 3km, 1–2 phút mở 5km, > 2 phút mở 8km.
+    - Giúp ưu tiên tài xế gần trước, nhưng vẫn nới rộng kịp thời nếu khu vực đang ít xe.
+
+37. dispatch_booking(p_booking_id)  [Nội bộ]
+    - Bộ não điều phối: khóa đơn (FOR UPDATE), nếu là đơn đặt riêng thì mời đúng tài xế quen trước.
+    - Với đơn thường: lọc tài xế hợp lệ, chấm điểm (60% gần + 40% sao, ưu tiên tài xế mới <20 chuyến x1.2 - phạt hủy); khi đồng điểm thì phá hòa ưu tiên tài xế rảnh lâu nhất theo completed_at, rồi tới ngày đăng ký trước khi gửi lời mời 15 giây.
+
+38. bookings_after_insert_dispatch()  [Trigger]
+    - Ngay khi khách vừa tạo chuyến mới (insert vào bookings), trigger lập tức gọi dispatch_booking() để phát lời mời đầu tiên.
+    - Nhờ đó tài xế nhận được thông báo gần như ngay lập tức mà không cần đợi worker chạy vòng lặp.
+
+39. bookings_after_cancel_close_offers()  [Trigger]
+    - Khi chuyến bị hủy, tự động chuyển tất cả lời mời (booking_offers) đang chờ sang trạng thái 'cancelled'.
+    - Tránh tình huống tài xế bấm nhận một cuốc mà khách vừa hủy xong.
+
+40. drivers_after_update_dispatch_waiting()  [Trigger]
+    - Khi có tài xế vừa bật trực tuyến hoặc cập nhật GPS mới, tự rà các đơn đang chờ quanh đó để điều phối ngay.
+    - Giúp các chuyến đang treo khớp được ngay với tài xế vừa lên sóng.
+
+41. booking_offers_sync_preferred()  [Trigger]
+    - Khi lời mời đặt riêng đổi trạng thái (accepted / declined / expired), tự đồng bộ sang cột preferred_state của bảng bookings.
+    - Nhờ đó màn hình khách hàng hiện ngay thông báo tài xế quen đã từ chối hay hết thời gian chờ.
+
+42. expire_offers()  [Worker]
+    - Đánh dấu hết hạn ('expired') mọi lời mời đã quá expires_at và lập tức gọi dispatch_booking() tìm tài xế tiếp theo.
+    - Đảm bảo đơn hàng tự động xoay vòng sang tài xế khác sau mỗi 15 giây nếu người trước không bấm nhận.
+
+43. expire_stale_offers()  [Worker]
+    - Đóng toàn bộ lời mời đang chờ đã quá hạn và trả về số lượng lời mời vừa hết hạn.
+    - Là bản rút gọn phục vụ Backend Worker của hệ thống chạy mỗi nhịp quét.
+
+44. dispatch_due_bookings()  [Worker]
+    - Quét các chuyến pending đến giờ chạy mà chưa có lời mời nào đang chờ để đẩy vào dispatch_booking().
+    - Đóng vai trò lưới an toàn xử lý cả các đơn đặt lịch trước khi tới giờ đón 1 tiếng.
+
+45. dispatch_candidate_bookings(p_limit)  [Worker]
+    - Lấy danh sách các đơn pending đủ điều kiện xếp theo thứ tự ai đặt trước phục vụ trước (FIFO).
+    - Backend Worker gọi hàm này rồi lần lượt điều phối từng đơn.
+
+46. offer_booking_to_best_driver(p_booking)  [Worker]
+    - Gọi dispatch_booking() cho một đơn cụ thể rồi trả về offer_id vừa tạo.
+    - Dùng cho Backend Worker hoặc simulator kiểm soát từng lượt mời tài xế.
+
+47. cancel_unmatched_bookings(p_after)  [Worker]
+    - Tự động hủy các đơn thường ở trạng thái pending đã tìm quá 3 phút mà vẫn không có tài xế nhận.
+    - Ghi rõ lý do 'unmatched_timeout' và đóng sạch lời mời còn sót để khách biết kết quả rõ ràng.
+
+48. accept_offer(p_offer_id)  [RPC - Driver]
+    - Tài xế bấm nhận chuyến: khóa lần lượt dòng tài xế, lời mời và chuyến đi (FOR UPDATE).
+    - Kiểm tra tài xế rảnh, đơn còn pending và chưa có ai nhận mới chốt chuyển sang 'accepted' (chống Race Condition 100%).
+
+49. decline_offer(p_offer_id)  [RPC - Driver]
+    - Tài xế bấm từ chối lời mời (hoặc app báo hết 15 giây đếm ngược).
+    - Cập nhật trạng thái lời mời sang 'declined'/'expired' rồi kích hoạt dispatch_booking() tìm người kế tiếp ngay lập tức.
+
+50. retry_private_booking(p_booking_id)  [RPC - User]
+    - Dùng cho cuốc đặt riêng: nếu tài xế quen vừa lỡ hoặc từ chối, khách bấm thử gửi lại lời mời cho tài xế quen đó.
+    - Xóa vết lời mời cũ và đặt preferred_state = 'waiting' để phát lại lời mời mới.
+
+51. release_private_booking(p_booking_id)  [RPC - User]
+    - Khi tài xế quen bận, khách bấm "Tìm tài xế gần đây khác" để chuyển cuốc đặt riêng thành cuốc công khai.
+    - Xóa preferred_driver_id và đẩy ngay vào hàng đợi điều phối chung.
+
+52. advance_booking(p_booking_id, p_next_status)  [RPC - Driver]
+    - Chuyển trạng thái chuyến đi theo đúng đường thẳng: accepted -> arrived -> in_progress -> completed.
+    - Ghi dấu mốc thời gian arrived_at, started_at, completed_at và chặn mọi bước nhảy cóc trái luồng.
+
+53. advance_booking_stop(p_booking_id, p_stop_index, p_action)  [RPC - Driver]
+    - Cập nhật trạng thái 'arrived' hoặc 'completed' cho từng điểm dừng trung gian trong mảng JSON stops.
+    - Dùng cho cuốc đặt xe có nhiều điểm dừng (multi-stop) khi chuyến đang chạy (in_progress).
+
+54. submit_handover(p_booking_id, p_phase, p_paths, p_checklist)  [RPC - Driver]
+    - Kiểm tra bắt buộc phải có đủ 4 đường dẫn ảnh khác nhau (trước, sau, trái, phải) đã upload vào kho kín booking-proofs.
+    - Lưu biên bản bàn giao nhận xe (pickup) hoặc trả xe (return) kèm checklist tình trạng xe.
+
+55. get_booking_contact(p_booking_id)  [RPC - Driver]
+    - Trả về họ tên và SĐT khách hàng cho đúng tài xế đang nhận chuyến (dùng để gọi điện lúc đón khách).
+    - Tự động ngắt quyền xem sau khi chuyến đã hoàn thành hoặc bị hủy.
+
+56. get_my_booking_driver(p_booking_id)  [RPC - User]
+    - Trả thông tin cơ bản của tài xế (tên, SĐT, biển số, hãng, dòng xe) cho khách hàng xem trong chuyến của mình.
+    - Chỉ trả dữ liệu nếu auth.uid() trùng với người đặt đơn.
+
+57. get_my_driver_location(p_booking_id)  [RPC - User]
+    - Lấy tọa độ GPS (lat, lng, heading) mới nhất của tài xế đang đến đón hoặc đang chở khách.
+    - Giúp User App hiển thị và xoay icon xe tài xế trên bản đồ theo đúng hướng chạy.
+
+58. my_booking_driver(p_booking)  [RPC - User]
+    - Bản mở rộng trả đủ thông tin tài xế, số sao đánh giá, tổng số chuyến hoàn thành và vị trí GPS hiện tại.
+    - Giữ tương thích cho màn hình theo dõi chuyến chi tiết bên User App.
+
+59. my_trip_driver(p_booking)  [RPC - User]
+    - Trả thông tin tài xế kèm số điện thoại liên hệ, hướng di chuyển heading và trạng thái chuyến hiện tại.
+    - Phục vụ màn hình theo dõi cuốc đang chạy trực tiếp (TripTracking).
+
+60. mark_stale_drivers_offline(p_idle_after, p_busy_after)  [Worker]
+    - Tự động chuyển các tài xế "treo máy" về offline: quá 5 phút không gửi GPS khi đang rảnh, hoặc quá 30 phút khi đang bận.
+    - Giải quyết triệt để tình trạng tài xế ảo vẫn hiện online trên bản đồ Admin và ngăn gán nhầm đơn.
+
+
+================================================================================
+FILE 06: 06_wallet_and_payments.sql (8 hàm)
+Mục đích: Quản lý ví điện tử mô phỏng, lịch sử giao dịch và tự động thu tiền khi hoàn tất chuyến.
+================================================================================
+
+61. handle_new_profile_wallet()  [Trigger]
+    - Chạy tự động ngay khi tạo profile mới để mở sẵn một ví tiền (wallets) có số dư ban đầu 0đ.
+    - Nhờ vậy mọi tài khoản mới đều có ví ngay lập tức mà không bao giờ gặp lỗi thiếu ví.
+
+62. normalize_payment_method()  [Trigger]
+    - Chạy trước khi lưu đơn đặt xe hoặc đơn bảo dưỡng: chuẩn hóa chuỗi payment_method về chữ thường ('cash' hoặc 'wallet').
+    - Nếu dữ liệu gửi lên bị null hoặc lạ sẽ tự đưa về 'cash' để tránh lỗi sai ràng buộc dữ liệu.
+
+63. wallet_topup_demo(p_amount)  [RPC - User]
+    - Nạp tiền vào ví mô phỏng (từ 1.000đ đến tối đa 1 tỷ đồng/lần) và ghi sổ nhật ký giao dịch 'topup'.
+    - Phục vụ kiểm thử và demo thanh toán không tiền mặt trực tiếp trên app.
+
+64. my_wallet()  [RPC - User]
+    - Trả về số dư ví hiện tại của chính người dùng đang đăng nhập (tự tạo ví 0đ nếu vì lý do cũ chưa có).
+    - Người dùng chỉ xem được đúng ví của bản thân.
+
+65. my_wallet_transactions(p_limit)  [RPC - User]
+    - Trả về lịch sử biến động số dư gần nhất (nạp tiền, thanh toán chuyến, phí hủy, bảo dưỡng), tối đa 100 dòng.
+    - Hiển thị kèm số dư sau giao dịch và mã tham chiếu chuyến đi.
+
+66. check_booking_wallet_balance()  [Trigger]
+    - Kiểm tra số dư ví ngay khi khách đặt chuyến chọn thanh toán bằng 'wallet'.
+    - Nếu số dư trong ví nhỏ hơn giá ước tính của chuyến thì chặn đặt xe và báo INSUFFICIENT_WALLET_BALANCE.
+
+67. process_booking_payment_on_complete()  [Trigger]
+    - Chạy tự động đúng lúc chuyến đi chuyển sang 'completed': tự tạo hóa đơn thanh toán trong bảng payments.
+    - Nếu chọn ví sẽ trừ tiền ví + ghi lịch sử giao dịch; nếu ví thiếu hụt hoặc chọn tiền mặt sẽ thu phần còn lại qua tiền mặt.
+
+68. process_maintenance_payment_on_complete()  [Trigger]
+    - Chạy tự động khi đơn bảo dưỡng/đăng kiểm chuyển sang 'delivered' hoặc 'completed'.
+    - Tự cộng phí di chuyển + báo giá sửa chữa đã duyệt, trừ ví (nếu chọn ví) và ghi sổ lịch sử thanh toán.
+
+
+================================================================================
+FILE 07: 07_admin_portal.sql (6 hàm)
+Mục đích: Lớp bảo vệ và công cụ vận hành cho Admin Web (duyệt/khóa tài xế, gán đơn cứu hộ, kiểm toán).
+================================================================================
+
+69. is_admin()  [RPC - Admin / RLS]
+    - Kiểm tra tài khoản đang đăng nhập có đúng role = 'admin' trong bảng profiles hay không.
+    - Dùng cả ở cổng đăng nhập Admin Web lẫn làm điều kiện kiểm tra quyền trong RLS của mọi bảng quản trị.
+
+70. admin_require()  [Nội bộ]
+    - Cổng kiểm tra bắt buộc đặt ở dòng đầu của mọi hàm admin_*: nếu không phải Admin thì ném lỗi NOT_ADMIN (42501).
+    - Ngăn chặn hoàn toàn người dùng thường gọi lén hàm quản trị qua API.
+
+71. admin_set_driver_status(p_driver_id, p_status, p_reason)  [RPC - Admin]
+    - Admin Web gọi để duyệt hồ sơ tài xế ('approved') hoặc tạm khóa tài xế ('suspended').
+    - Chốt an toàn: từ chối tạm khóa nếu tài xế đang có chuyến/đơn chạy dở, tự ép offline khi khóa và ghi vào admin_audit_logs.
+
+72. admin_set_auto_approve(p_auto)  [RPC - Admin]
+    - Cho phép Admin bật/tắt công tắc tự động duyệt tài xế mới ngay trên giao diện Admin Web.
+    - Tự động ghi vết người bật/tắt vào bảng nhật ký kiểm toán.
+
+73. admin_drivers_in_radius(p_booking_id, p_radius_km)  [RPC - Admin]
+    - Tìm tất cả tài xế phù hợp quanh điểm đón của một đơn hàng trong bán kính Admin chọn (mặc định 10km).
+    - Trả kèm khoảng cách, trạng thái bận/rảnh, độ trễ GPS và điểm đánh giá để Admin chọn đúng người cứu hộ.
+
+74. admin_force_offer(p_booking_id, p_driver_id, p_ttl_seconds)  [RPC - Admin]
+    - Admin gán tay một đơn đang chờ cho tài xế được chọn (khi hệ thống tự động chưa tìm được xe).
+    - Tự hủy lời mời cũ tránh xung đột, phát lời mời mới (mặc định 60 giây) và lưu vết vào nhật ký kiểm toán.
+
+
+================================================================================
+FILE 08: 08_notifications_and_realtime.sql (2 hàm)
+Mục đích: Sinh thông báo tự động thời gian thực cho Khách hàng và Tài xế.
+================================================================================
+
+75. notify_maintenance_events()  [Trigger]
+    - Theo dõi bảng maintenance_appointments: tự tạo thông báo gửi cho khách khi tài xế gửi/đổi báo giá hoặc giao trả xe xong.
+    - Đồng thời tự tạo thông báo báo ngược cho tài xế ngay khi khách hàng bấm "Duyệt báo giá".
+
+76. notify_driver_rating()  [Trigger]
+    - Chạy tự động mỗi khi khách hàng gửi đánh giá sao (insert vào booking_ratings).
+    - Tạo ngay thông báo "Bạn nhận được X sao" kèm lời nhận xét đẩy qua Realtime tới Driver App.
+================================================================================
